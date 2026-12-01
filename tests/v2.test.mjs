@@ -241,14 +241,36 @@ test('AC6 a half-answered v0.2 v2 tree resumes, saves and generates a validated 
 
 test('v2 multi-choice preserves several selections and exact notes; invalid/exclusive combinations never write',async t=>{
   const s=await service(t),bytes=readFileSync(s.file),text='  原文\n都不需要不是未回答：<>&" 🌱  ';
-  for(const ids of [[],['a','a'],['missing'],['none','a'],['none','b','a']]){
-    const response=await s.post('/submit',{round:1,expected_revision:0,answers:[{id:'delivery',answer:{option_ids:ids,text}}]});assert.equal(response.status,400);assert.deepEqual(readFileSync(s.file),bytes);
+  for(const [ids,note] of [[[],' \n '],[['a','a'],text],[['missing'],text],[['none','a'],text],[['none','b','a'],text]]){
+    const response=await s.post('/submit',{round:1,expected_revision:0,answers:[{id:'delivery',answer:{option_ids:ids,text:note}}]});assert.equal(response.status,400);assert.deepEqual(readFileSync(s.file),bytes);
   }
   assert.equal((await s.post('/submit',{round:1,expected_revision:0,answers:[{id:'delivery',answer:{option_ids:['a','b'],text}}]})).status,200);
   const current=await s.state();assert.deepEqual(current.nodes[0].answer,{option_ids:['a','b'],text});
   const context=await(await fetch(s.url+'/context')).json();assert.deepEqual(context.recent_answers[0].selected_options.map(o=>o.label),['邮件通知','站内通知']);assert.equal(context.recent_answers[0].answer.text,text);
   assert.equal((await s.post('/decision',{id:'delivery',expected_revision:1,answer:{option_ids:['none'],text:'明确都不要'}})).status,200);
   assert.deepEqual((await s.state()).nodes[0].answer.option_ids,['none']);
+});
+
+test('a choice question answered only in the user\'s own words is a confirmed answer kept verbatim', async t => {
+  for (const input of ['single_choice', 'multi_choice']) {
+    const choice = node('delivery', { input });
+    assert.doesNotThrow(() => validateAnswer(choice, { option_ids: [], text: '都不合适，先用短信' }));
+    assert.throws(() => validateAnswer(choice, { option_ids: [], text: '都不合适，先用短信' }, false), /listed option/);
+    assert.throws(() => validateAnswer(choice, { option_ids: [], text: ' \n ' }), /write your own answer/);
+  }
+  const signup = node('signup', { question: '报名入口放在哪？', input: 'single_choice', options: options.slice(0, 2) }),
+    s = await service(t, tree([signup])),
+    answer = { option_ids: [], text: '  两个都不对：\n放在活动海报的二维码里  ' };
+  assert.equal((await s.post('/submit', { round: 1, expected_revision: 0, answers: [{ id: 'signup', answer }] })).status, 200);
+  assert.deepEqual((await s.state()).nodes[0].answer, answer);
+  const context = await (await fetch(s.url + '/context')).json();
+  assert.deepEqual(context.recent_answers[0].selected_options, []);
+  assert.equal(context.recent_answers[0].answer.text, answer.text);
+  const { chapter, html } = await generateTask(s, 1);
+  const transcript = chapter.html.split('<details class="interview">')[1];
+  assert.doesNotMatch(transcript, /<strong>你选<\/strong>/);
+  assert.match(transcript, /<strong>你的原话<\/strong><\/p><div class="frozen-answer" data-field="answer">  两个都不对：\n放在活动海报的二维码里  <\/div>/);
+  assert.match(html, /还没定的（0 件）/);
 });
 
 test('initial and follow-up rationale must be nonblank; single choice and text limits remain specific',()=>{

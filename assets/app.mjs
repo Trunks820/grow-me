@@ -210,6 +210,8 @@ function updateNavigation() {
   }
   const plan = card.querySelector('#request-plan');
   if (plan) plan.disabled = busy || noteMode === 'plan';
+  const next = card.querySelector('#round-next');
+  if (next) next.hidden = !navigationTarget();
   syncNotePosition();
 }
 function cancelAdvance() {
@@ -489,8 +491,17 @@ function inputs(n, host) {
       group.append(label);
       input.dataset.shortcut = String(i + 1);
     });
+    let chosen = single ? value.option_ids[0] : undefined;
     group.addEventListener('click', event => {
-      if (single && event.target.matches('input[type=radio]')) saveAnswer(read());
+      if (!single || !event.target.matches('input[type=radio]')) return;
+      // Clicking the chosen option again clears it, so the note alone can become the answer.
+      if (event.target.value === chosen) {
+        event.target.checked = false;
+        chosen = undefined;
+        update();
+        return;
+      }
+      saveAnswer(read());
     });
     group.addEventListener('change', event => {
       const input = event.target;
@@ -502,13 +513,13 @@ function inputs(n, host) {
         )
           other.checked = false;
     });
-    const label = el('label', '补一句（可选）', 'sr-only'),
+    const label = el('label', '补一句，或不选直接写你的想法', 'sr-only'),
       area = el('textarea', undefined, 'field note-field');
     area.id = 'answer-note';
     label.htmlFor = area.id;
     area.value = value.text;
     area.rows = 1;
-    area.placeholder = '想补充就写这儿，可不填';
+    area.placeholder = '补一句；都不合适就不选，直接写想法';
     form.append(group, defer, label, area);
     if (recommendation) form.append(recommendation);
     read = () => ({
@@ -525,16 +536,16 @@ function inputs(n, host) {
     form.append(label, area);
     read = () => ({ option_ids: [], text: area.value });
   }
-  let confirm;
-  if (!single) {
-    const toolbar = el('div', undefined, 'actions');
-    confirm = el('button', '好了', 'primary');
-    confirm.type = 'submit';
-    confirm.id = 'confirm-answer';
-    if (n.input === 'text') toolbar.append(defer);
-    toolbar.append(confirm);
-    form.append(toolbar);
-  }
+  const toolbar = el('div', undefined, 'actions'),
+    confirm = el('button', '好了', 'primary'),
+    answered = drafts.has(n.id) || n.answer !== null;
+  confirm.type = 'submit';
+  confirm.id = 'confirm-answer';
+  if (n.input === 'text') toolbar.append(defer);
+  toolbar.append(confirm);
+  form.append(toolbar);
+  // A single choice is confirmed by its option. 好了 shows up for the user's own words or an answer being changed.
+  const offerConfirm = answer => !single || answered || answer.text.trim().length > 0;
   const rewordForm = el('form', undefined, 'reword-form'),
     where = el('textarea', undefined, 'field note-field'),
     label = el('label', '哪里没看懂？（可不填）'),
@@ -566,12 +577,14 @@ function inputs(n, host) {
     if (rendering || !form.isConnected) return;
     const answer = read();
     working.set(n.id, { ...answer, rewordText: where.value, rewordOpen: !rewordForm.hidden });
-    if (confirm) confirm.disabled = busy || !valid(n, answer);
+    toolbar.hidden = !offerConfirm(answer);
+    confirm.disabled = busy || !valid(n, answer);
   };
   form.addEventListener('input', update);
   form.addEventListener('change', update);
   rewordForm.addEventListener('input', update);
-  if (confirm) confirm.disabled = busy || !valid(n, read());
+  toolbar.hidden = !offerConfirm(read());
+  confirm.disabled = busy || !valid(n, read());
   if (!ready(n)) {
     form.querySelectorAll('input,textarea').forEach(x => (x.disabled = true));
     host.append(el('p', '请先处理上游的黄叶，再回来作答。', 'review-note'));
@@ -670,6 +683,7 @@ async function submitRound() {
     dialog.contains(document.activeElement);
   const deliveryRevision = delivery?.revision;
   cancelRoundDelivery();
+  if (!busy && !stopped) settleDraftEdit();
   const pending = openQuestions();
   if (
     busy || stopped || !roundCanSubmit(pending) ||
@@ -733,6 +747,7 @@ function openPlanConfirmation(event) {
   if (busy || stopped || noteMode === 'plan') return;
   cancelRoundDelivery();
   resumeDelivery = null;
+  settleDraftEdit();
   const pending = openQuestions();
   const answers = pending
     .filter(n => drafts.has(n.id))
@@ -926,6 +941,13 @@ function renderRoundProgress(pending, review) {
     submit.setAttribute('aria-label', '这一轮交给 AI');
     submit.disabled = busy;
     card.append(submit);
+  } else if (navigationTarget()) {
+    // However a bubble was closed, the bar keeps a way on to the question still waiting.
+    const next = button('下一题', () => openNextQuestion(), true);
+    next.id = 'round-next';
+    next.setAttribute('aria-label', '打开下一道要答的题');
+    next.disabled = busy;
+    card.append(next);
   }
 }
 function render() {
@@ -1121,10 +1143,40 @@ function editDraft(id) {
   if (value) working.set(id, structuredClone(value));
   openNode(id, nodeTarget(id), 'edit');
 }
+// Closing a draft being changed keeps a valid change, such as a note added without 好了, and ends the change.
+// A draft left at 没看懂 changes only through its own button. Returns whether a draft was being changed.
+function settleDraftEdit() {
+  const id = noteId,
+    draft = drafts.get(id);
+  if (noteMode !== 'edit' || !draft) return false;
+  const n = state.nodes.find(n => n.id === id),
+    edit = working.get(id);
+  working.delete(id);
+  if (advanceId === id) advanceId = null;
+  if (n && edit && !isUnclear(draft)) {
+    const answer = {
+      option_ids: edit.option_ids,
+      text: edit.text,
+      ...(isDeferred(draft) ? { deferred: true } : {})
+    };
+    const sameIds =
+      answer.option_ids.length === draft.option_ids.length &&
+      answer.option_ids.every((id, i) => id === draft.option_ids[i]);
+    if (valid(n, answer) && (answer.text !== draft.text || !sameIds)) {
+      drafts.set(id, answer);
+      saveDrafts();
+      render();
+    }
+  }
+  return true;
+}
 function openNode(id, trigger, mode) {
   if (busy || stopped) return;
   const n = state?.nodes.find(n => n.id === id);
   if (!n) return;
+  // Pressing the flower being changed leaves the bubble as it is; leaving for another flower keeps the change.
+  if (id === noteId && noteMode === 'edit' && dialog.open && !mode) return;
+  settleDraftEdit();
   const interrupted = deliveryUnderway();
   cancelRoundDelivery();
   cancelAdvance();
@@ -1141,7 +1193,8 @@ function openNode(id, trigger, mode) {
   // Viewing pauses an automatic delivery and closing resumes it. Editing ends it; confirming the edit starts over.
   if (noteMode !== 'read') resumeDelivery = null;
   else if (interrupted) resumeDelivery = state.revision;
-  if ((noteMode === 'edit' || n.status === 'needs_review') && ready(n)) advanceId = id;
+  // Changing an answered draft keeps the question the user was heading to.
+  if ((noteMode === 'edit' || n.status === 'needs_review') && ready(n) && !drafts.has(id)) advanceId = id;
   renderNote();
   showNote();
 }
@@ -1265,6 +1318,7 @@ function openSummary(event) {
   cancelRoundDelivery();
   cancelAdvance();
   resumeDelivery = null;
+  settleDraftEdit();
   noteId = null;
   noteMode = 'summary';
   returnFocus = event?.currentTarget ?? card.querySelector('#round-summary');
@@ -1534,26 +1588,37 @@ function openFruit(fruit) {
     'noopener'
   );
 }
-// × on a flower you were only reading: carry on with the question you left instead of
+// × on a flower you were only reading or changing: carry on with the question you left instead of
 // leaving a bare tree. Escape still just closes and hands focus back to the flower.
 function dismissNote() {
-  if (noteMode === 'read' && noteId !== null && !busy && !stopped) {
-    const next = navigationTarget(),
-      target = next && next.id !== noteId ? nodeTarget(next.id) : null;
-    if (target?.dataset.visible === 'true') {
-      if (!visibleBud(next.id)) document.querySelector('[data-tree-zoom=fit]').click();
-      openNode(next.id, target, next.id === advanceId && working.has(next.id) ? 'edit' : undefined);
-      return;
-    }
-  }
+  const changed = !busy && !stopped && settleDraftEdit();
+  if ((noteMode === 'read' || changed) && noteId !== null && openNextQuestion(noteId)) return;
   closeNote();
+}
+// Opens the question the user is heading to. A bud still growing is opened once it shows, as after an answer.
+function openNextQuestion(skipId) {
+  if (busy || stopped) return false;
+  const next = navigationTarget(),
+    target = next && next.id !== skipId ? nodeTarget(next.id) : null;
+  if (!target) return false;
+  if (target.dataset.visible !== 'true') {
+    closeNote();
+    askNext = true;
+    syncNotePosition();
+    return true;
+  }
+  if (!visibleBud(next.id)) document.querySelector('[data-tree-zoom=fit]').click();
+  openNode(next.id, target, next.id === advanceId && working.has(next.id) ? 'edit' : undefined);
+  return true;
 }
 document.querySelector('#close-node').addEventListener('click', dismissNote);
 deliveryUndo.addEventListener('click', () => openSummary());
 document.addEventListener('visibilitychange', syncDeliveryClock);
 dialog.addEventListener('cancel', event => {
   event.preventDefault();
-  if (!busy) closeNote();
+  if (busy) return;
+  if (!stopped) settleDraftEdit();
+  closeNote();
 });
 window.addEventListener('resize', syncNotePosition);
 window.addEventListener('scroll', () => {
@@ -1591,6 +1656,7 @@ document.addEventListener('keydown', event => {
       openSummary();
     } else if (dialog.open) {
       event.preventDefault();
+      settleDraftEdit();
       closeNote();
     }
     return;
@@ -1627,6 +1693,11 @@ document.addEventListener('keydown', event => {
     }
     return;
   }
+  // A held key must not clear the chosen option and then choose and confirm it again.
+  if (event.repeat && (/^[1-9]$/.test(event.key) || event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+    return;
+  }
   if (/^[1-9]$/.test(event.key)) {
     const input = dialog.querySelector(`[data-shortcut="${event.key}"]`);
     if (input && !input.disabled) {
@@ -1641,6 +1712,10 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     if (event.target.type === 'radio') event.target.click();
     else event.target.form?.requestSubmit();
+  } else if (event.key === ' ' && event.target.matches('input[type=radio]:checked')) {
+    // Chromium does not click a radio that is already checked, so Space alone would not clear it.
+    event.preventDefault();
+    event.target.click();
   } else if (event.key.startsWith('Arrow') && event.target.matches('input[type=radio]')) {
     const group = [...dialog.querySelectorAll('input[type=radio]:enabled')],
       step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1,
@@ -1832,6 +1907,7 @@ async function copyReminder() {
       heading = el('h2', '复制续接提醒');
     heading.id = 'node-question';
     heading.tabIndex = -1;
+    settleDraftEdit();
     cancelAdvance();
     cancelRoundDelivery();
     resumeDelivery = null;

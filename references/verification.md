@@ -1,6 +1,8 @@
 # 验证与计时
 
-运行 npm test 保留已有场景；再运行 tests/browser_acceptance.py、tests/bud_note_browser.py、tests/wait_flow_browser.py、tests/seeded_growth.py 和 tests/choices_browser.py。开发依赖见 requirements-dev.txt。运行命令的 Windows 用 python，macOS/Linux 用 python3。
+运行 npm test 保留已有场景；再运行 tests/browser_acceptance.py、tests/bud_note_browser.py、tests/wait_flow_browser.py、tests/seeded_growth.py、tests/choices_browser.py 和 tests/answer_edit_browser.py。
+
+`tests/answer_edit_browser.py --work <目录>` 验证选择题不选、只写原话也能确认（单选在框里有字或改答案时出现「好了」，再点已选项可取消），改本轮已答的题后点 × 保留只补的一句并接着回到没答的题、按 Esc 只关闭，底栏「下一题」在气泡关着时出现、在 320 和 390 宽度不溢出，以及整轮提交后原话原样存进 tree.json。开发依赖见 requirements-dev.txt。运行命令的 Windows 用 python，macOS/Linux 用 python3。
 
 `tests/bud_note_browser.py` 验证可见花苞引导、顶部题干与指向花心的气泡、确认后原地开花、只读回看与明确修改、整轮提交及上游修改后的复核；覆盖桌面、紧凑桌面和手机视口。另核对原生 `cameraFrame()`、手动缩放与看全树，防止答题界面再次覆盖树的取景。
 
@@ -8,7 +10,7 @@
 
 `tests/request_plan_browser.py --work <目录>` 验证半轮和全答后的确认、取消保留草稿，以及确认后待定与保存。`npm test` 验证短查和等待都返回 `request_plan`，恢复后继续收尾。
 
-新协议测试覆盖：v2 多选至少一项、显式互斥“都不需要”、单选仍恰好一项、文本不带选项；重复／未知 ID／互斥混选拒绝且不落盘；初始与追问理由必填；推荐不预选、有理由和可核对来源、来源变化隐藏；所有原文保留。v1 只读回看与旧文档来源不变，不能自动补字段。
+新协议测试覆盖：v2 多选可选多项、显式互斥“都不需要”、单选最多一项、选择题不选时须有原话、文本不带选项；重复／未知 ID／互斥混选拒绝且不落盘；初始与追问理由必填；推荐不预选、有理由和可核对来源、来源变化隐藏；所有原文保留。v1 只读回看与旧文档来源不变，不能自动补字段。
 
 恢复覆盖：等待用户、已提交、黄叶、offered、requested/generating、ready；断线与真实终止进程分开测。重启使用同一原文件，核对 session/revision/原答案，当前 job 与旧 job 不混用。提醒只包含三个定位字段。错误地址不能改变别的访谈。短查询无变化时快速返回；记录实例变化。
 
@@ -51,7 +53,7 @@ python tests/sim_user_browser.py --work <离线自测输出目录>
 }
 ```
 
-- `keyword` 按题干子串匹配，须唯一命中。先分配关键词答案，其余预设依次分配给剩余题目。选项用页面上的完整标签或从 1 开始的序号。多选可给多项。选择题的 `text` 填入补充说明，文本题填入正文。
+- `keyword` 按题干子串匹配，须唯一命中。先分配关键词答案，其余预设依次分配给剩余题目。选项用页面上的完整标签或从 1 开始的序号。多选可给多项。选择题的 `text` 填入补充说明，文本题填入正文。选择题不给 `options`、只给 `text` 时，不选选项、只写原话交。
 - `reload_after` 在确认指定数量的本轮草稿后刷新，核对草稿标记并继续答题。省略 `enough_after` 时答完本轮再提交。填写该字段时，答完指定数量后点击「够了，先出方案」并在气泡选「先出方案」。填 0 可直接请求方案，其余题由网页提交为待定。严格模式下题目与预设不符时，按报告中的轮次和题序调整预设。
 - 省略 `--state` 时从 `/recovery` 取 `state_file`。模拟用户只读配套的 `<tree.json>.runtime-timings.jsonl`，按本轮提交事件的 sequence 取 AI 首次发现的延迟。取不到路径、日志或首次发现事件时记「未测」。
 - 章节逐章发布以全文就绪前看到成熟果子一次增加一个、并收到对应的首次发布时间为通过依据。轮询漏掉中间状态或缺少预览时记「未测」。

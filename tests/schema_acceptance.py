@@ -18,12 +18,16 @@ for change in ['no_reason','blank_reason','single_many','text_options','empty_mu
     elif change=='blank_reason':node['rationale']=' \n '
     elif change=='single_many':node['input']='single_choice'
     elif change=='text_options':node['input']='text'
-    elif change=='empty_multi':node['answer']['option_ids']=[]
+    elif change=='empty_multi':node['answer'].update(option_ids=[],text=' \n ')
     elif change=='duplicate':node['answer']['option_ids']=[node['options'][0]['id']]*2
     elif change=='bad_recommendation':node['recommendation']={'option_ids':['web'],'reason':'理由','source_ids':['old']}
     else:
         for option in node['options']:option['exclusive']=True
     assert list(validator.iter_errors(candidate)),change;count+=1
+# v2 lets a choice question skip the options for the user's own words; v1 does not.
+for input_type in ['single_choice','multi_choice']:
+    candidate=copy.deepcopy(multi);node=candidate['nodes'][0];node.update(input=input_type,answer={'option_ids':[],'text':'都不合适，先用短信'})
+    validator.validate(candidate);count+=1
 old=copy.deepcopy(sample);old['schema_version']=1
 for node in old['nodes']:del node['rationale']
 validator.validate(old);count+=1
@@ -34,6 +38,8 @@ validator.validate(annotated);count+=1
 for value in [None,'',' \n ',42,[]]:
     candidate=copy.deepcopy(sample);candidate['nodes'][0]['chapter_id']=value
     assert list(validator.iter_errors(candidate)),repr(value);count+=1
+own=copy.deepcopy(old);own['nodes'][0].update(input='single_choice',status='answered',answer={'option_ids':[],'text':'都不合适'})
+assert list(validator.iter_errors(own)),'v1 must not accept an answer without options';count+=1
 old['nodes'][0]['chapter_id']=old['nodes'][0]['id']
 assert list(validator.iter_errors(old)),'v1 must not accept chapter_id';count+=1
 

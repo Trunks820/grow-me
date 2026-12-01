@@ -45,6 +45,7 @@
 
 - 树上只显示果子的编号。右上角显示话题与整棵树的进度，答题时底栏显示本轮还剩几题。
 - 每个节点有一块 r 11 的透明感应区。点击或按回车可打开圆麻薯的气泡，作答或回看该节点。回看已答的花后点 ×，麻薯回到还没答完的那题，未确认的选择保留；按 Esc 只关闭，焦点回到那朵花。
+- 改本轮已答的题时，点 ×、按 Esc、切去别的花、点「交给 AI」或「够了，先出方案」都会先保留改动（比如只补了一句、没点「好了」）；还答不成的改动（比如取消了选项又没写字）不算，原答案不变。点 × 后接着回到改之前要去的那题，按 Esc 只关闭。「没看懂」的草稿和黄叶复核不在此列，仍用各自的按钮确认。再点一下正在改的那朵花，气泡不动，接着改。
 - 果梗只绘制，不接收指针事件。果实保留独立的扩大感应区。悬停时提示章名和状态，键盘聚焦时读屏可读到编号和章名。点击、回车或空格打开已生成的章节。
 - 点「够了，先出方案」时，麻薯在底部气泡里说明还有几题没答，没答的会记成「待定」，写进方案的「待确认」。即使已答完也询问，显示「就先出方案」和「再答几题」两个选项。
 - 同一会话和 revision 刷新后，已确认的本轮草稿仍显示花朵或暂停符号，可回看、修改和提交。汇总提示草稿只存于本机浏览器，存储不可用时提示刷新会丢失。
@@ -54,7 +55,7 @@
 - 页眉左侧用圆麻薯提问表情作小图标，和「需求生长树」排在一起。话题与进度在右侧，树居中。
 - 桌面上，约 64 像素的圆麻薯停在当前芽旁。纸色气泡伸向旁边空处，避开当前芽。题目、「为什么问这个」、选项、待定和补充都在气泡内。气泡必须完整显示：放不下时宁可盖住别的芽，也不压矮成要滚动；四周都放不下才改用底部面板。选择题的补充框默认显示一行，随文字增高。有效的建议在对应选项旁显示「AI 建议」。
 - 宽度不超过 720 像素时，圆麻薯仍跟着芽，气泡变为底部卡片。树和缩放按钮留在卡片上方，长内容在卡片内部滚动。
-- 答题底栏显示轮次、剩余题数、进度小圆点和「够了，先出方案」。点进度可以回看本轮答案。本轮答齐、又没在倒数时，底栏多一个「交给 AI」，点了直接交。最窄的屏幕上这时省掉轮次和小圆点，页头仍有轮次。
+- 答题底栏显示轮次、剩余题数、进度小圆点和「够了，先出方案」。点进度可以回看本轮答案。本轮答齐、又没在倒数时，底栏多一个「交给 AI」，点了直接交。本轮还有现在就能答的题或待复核的黄叶、气泡又关着时，底栏多一个「下一题」（无障碍名称「打开下一道要答的题」），点了打开那道题；上游还没交的题不算能答。芽还在长时，等它长出来再打开。最窄的屏幕上有这两个按钮时省掉轮次和小圆点，页头仍有轮次。
 - 本轮答齐且黄叶复核完后，开花表情的麻薯先在最后确认的题旁接一句，约 1.5 秒后提着装花的小篮子飞走。气泡写「这一轮 N 题都定了，我送去给 AI 啦～」，下面显示 5 秒倒数和「等等，我再看看」。窄屏把气泡放在树和底栏之间。
 - 5 秒后自动交给 AI。点「等等，我再看看」或按 Esc 会取消倒数并打开答案列表，列表里可以回看、修改和点「交给 AI」。接话时点 × 或按 Esc 跳过这句，篮子马上出发。接话或倒数时点树上的题目会先停下倒数：只看不改、关掉那朵花后，本轮仍答齐且页面状态没变，篮子回来重新倒数 5 秒；点「改」就不再自动交，改完确认时照常从接话开始。本轮没答齐时看别的花，关掉也不会交。切到别的窗口或标签页时倒数照走，到点就交。提交失败后可在答案列表重试。
 - AI 暂停或还没连上时，最近答过的花旁显示带 `zzz` 的睡着表情。气泡在桌面靠着麻薯，在窄屏放在树和底栏之间。点麻薯复制提醒，成功时提示去跟 AI 的聊天窗口粘贴，失败时在气泡里显示原文。两个结果都可以点「再复制一次」。页头也可以复制提醒。AI 恢复在线时，麻薯就地睁眼约 1 秒，再回到常态。
@@ -76,7 +77,7 @@
 
 The approved visual basis is v7.html and the colors above. The old Claude prototype is an interaction reference. Production contains no prototype questions, simulated answers, fast-forward or fake-generation controls.
 
-The workbench opens the first available question in a speech bubble beside round mochi (圆麻薯). Activating any node brings its question or saved answer into the same bubble. The bubble contains the question, rationale, answer controls, and deferral. Choice questions show an optional expanding note field and mark valid AI suggestions without selecting them. Activating one option confirms a single-choice answer and advances to the next available question. Multi-choice and text answers confirm with **好了**. At widths of 720 pixels or less, the bubble becomes a bottom sheet with internal scrolling and the mascot stays by the bud. Focus moves into the bubble when it opens. Reduced motion shows the final positions immediately.
+The workbench opens the first available question in a speech bubble beside round mochi (圆麻薯). Activating any node brings its question or saved answer into the same bubble. The bubble contains the question, rationale, answer controls, and deferral. Choice questions show an optional expanding note field and mark valid AI suggestions without selecting them. Activating one option confirms a single-choice answer and advances to the next available question. Multi-choice and text answers confirm with **好了**. When no option fits, a choice question can be answered in the note alone. A single choice shows **好了** once the note has words or while an answer is being changed, and activating its chosen option again clears it. At widths of 720 pixels or less, the bubble becomes a bottom sheet with internal scrolling and the mascot stays by the bud. Focus moves into the bubble when it opens. Reduced motion shows the final positions immediately.
 
 确认普通答案后，芽开成花。选待定时显示暂停符号。点「没看懂，换个说法」展开「哪里没看懂？（可不填）」。点「请 AI 换个说法」后，树上显示问号，麻薯说「好，我让 AI 换个说法再问你」。这题算本轮已交，决定还没定。单选用所选项的 `reply`，多选优先用题目的 `reply`，再看第一个所选项。文本题用题目的 `reply`。没有台词时轮换模板，待定题用待定模板。约 1.5 秒后转到下一题。减少动态效果时直接换位置。
 

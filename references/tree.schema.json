@@ -138,6 +138,13 @@
         ]
       }
     },
+    "choiceAnswer": {
+      "$comment": "A confirmed choice selects an option, or selects none and gives the user's own words.",
+      "anyOf": [
+        { "properties": { "option_ids": { "minItems": 1 } } },
+        { "properties": { "text": { "pattern": "\\S" } } }
+      ]
+    },
     "recommendation": {
       "type": "object",
       "additionalProperties": false,
@@ -361,11 +368,7 @@
                   "option_ids": { "maxItems": 1 }
                 },
                 "if": { "$ref": "#/$defs/confirmedAnswer" },
-                "then": {
-                  "properties": {
-                    "option_ids": { "minItems": 1 }
-                  }
-                }
+                "then": { "$ref": "#/$defs/choiceAnswer" }
               },
               "options": {
                 "minItems": 1,
@@ -413,11 +416,7 @@
             "properties": {
               "answer": {
                 "if": { "$ref": "#/$defs/confirmedAnswer" },
-                "then": {
-                  "properties": {
-                    "option_ids": { "minItems": 1 }
-                  }
-                }
+                "then": { "$ref": "#/$defs/choiceAnswer" }
               },
               "options": {
                 "minItems": 1

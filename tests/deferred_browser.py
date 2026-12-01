@@ -26,7 +26,7 @@ def run(work):
             page.goto(service.url)
 
             open_question(page, 'delivery')
-            expect(page.locator('#confirm-answer')).to_have_count(0)
+            expect(page.locator('#confirm-answer')).to_be_hidden()
             page.get_by_role('button', name='先待定，以后再说', exact=True).click()
             expect(page.locator('#node-dialog')).to_have_attribute('data-node-id', 'timing')
             marker = page.locator('.tree-node[data-node-id="delivery"]')

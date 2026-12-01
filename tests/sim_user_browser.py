@@ -94,11 +94,14 @@ def run(work):
         ]
         time.sleep(2.5)  # Leave two page polling intervals before changing the stage.
         post('/round', {'round': 2, 'expected_revision': 1, 'nodes': [
-            node('followup', '如何验收报名入口？', deps=['channels'], round=2),
+            # A single choice the preset answers only in its own words.
+            node('followup', '如何验收报名入口？', deps=['channels'], round=2,
+                 options=[{'id': 'page', 'label': '看页面'}, {'id': 'mail', 'label': '看邮件'}]),
             node('extra', '还有哪些场地要求？', deps=['timing'], round=2),
         ]})
         plan = wait_receipt(start_wait(), 'request_plan')
         assert plan['plan_requested']
+        assert service.state()['nodes'][-2]['answer'] == {'option_ids': [], 'text': '先验收报名入口。'}
         assert service.state()['nodes'][-1]['answer'] == {'option_ids': [], 'text': '', 'deferred': True}
         time.sleep(2.5)
         control('offer')

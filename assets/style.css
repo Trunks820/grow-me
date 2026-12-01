@@ -1207,20 +1207,27 @@ main:has(#card[data-scene='questions']) {
   flex: none;
   white-space: nowrap;
 }
-#card #round-submit {
+#card #round-submit,
+#card #round-next {
   flex: none;
   min-height: 32px;
   margin: 0;
   padding: 0 16px;
 }
+/* The open bubble is the question itself. */
+body.note-open #round-next {
+  display: none;
+}
 /* While the basket counts down, its own bubble is the way to submit. */
 main:has(#round-delivery:not([hidden])) #round-submit {
   display: none;
 }
-/* The header already shows the round, so the narrowest bar drops it to fit the submit button. */
+/* The header already shows the round, so the narrowest bar drops it to fit the submit or next button. */
 @media (width < 360px) {
   main:not(:has(#round-delivery:not([hidden]))) #card:has(#round-submit) .round-label,
-  main:not(:has(#round-delivery:not([hidden]))) #card:has(#round-submit) .round-dots {
+  main:not(:has(#round-delivery:not([hidden]))) #card:has(#round-submit) .round-dots,
+  body:not(.note-open) #card:has(#round-next:not([hidden])) .round-label,
+  body:not(.note-open) #card:has(#round-next:not([hidden])) .round-dots {
     display: none;
   }
 }

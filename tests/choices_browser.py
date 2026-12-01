@@ -36,7 +36,7 @@ def run(work):
                 page.keyboard.press('3');expect(boxes.nth(2)).to_be_checked();expect(boxes.nth(0)).not_to_be_checked();expect(boxes.nth(1)).not_to_be_checked()
                 page.keyboard.press('2');expect(boxes.nth(1)).to_be_checked();expect(boxes.nth(2)).not_to_be_checked();page.keyboard.press('1')
                 notes='  保留多行\n<em>原文不是 HTML</em> 🌱  '
-                page.get_by_label('补一句（可选）',exact=True).fill(notes)
+                page.get_by_label('补一句，或不选直接写你的想法',exact=True).fill(notes)
                 no_overflow(page);page.screenshot(path=str(work/(label+'-multi.png')),full_page=True)
                 page.keyboard.press('Tab');page.locator('#confirm-answer').click();expect(page.locator('.tree-node[data-local=true]')).to_have_count(1)
                 assert service.file.read_bytes()==before

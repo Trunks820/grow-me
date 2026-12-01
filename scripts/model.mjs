@@ -43,11 +43,12 @@ export function validateAnswer(node, answer, modern = true) {
     'unclear and deferred cannot both be true'
   );
   requireValue(
-    selectionValid(node, answer),
+    // Only v2 lets a choice question skip the options for the user's own words.
+    selectionValid(node, answer) && (modern || node.input === 'text' || answer.option_ids.length > 0),
     node.input === 'multi_choice'
-      ? 'choose listed options; an exclusive option must be selected alone'
+      ? 'choose listed options or write your own answer; an exclusive option must be selected alone'
       : node.input === 'single_choice'
-        ? 'choose exactly one listed option'
+        ? 'choose exactly one listed option or write your own answer'
         : 'text answer must not be blank'
   );
 }

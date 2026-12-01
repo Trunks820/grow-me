@@ -21,8 +21,12 @@ export function selectionValid(node, answer) {
   if (!ids.every(id => typeof id === 'string') || new Set(ids).size !== ids.length) return false;
   if (node.input === 'text')
     return ids.length === 0 && (isUnresolved(answer) || answer.text.trim().length > 0);
+  // A choice question may skip every option when none fits and take the user's own words instead.
   if (!ids.length)
-    return isUnresolved(answer) && ['single_choice', 'multi_choice'].includes(node.input);
+    return (
+      ['single_choice', 'multi_choice'].includes(node.input) &&
+      (isUnresolved(answer) || answer.text.trim().length > 0)
+    );
   if (ids.some(id => !node.options.some(option => option.id === id))) return false;
   if (node.input === 'single_choice') return ids.length === 1;
   return (

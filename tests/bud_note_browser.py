@@ -219,7 +219,7 @@ def long_content_layout(browser, out, report):
                     selected = question['options'][:2] if question['input'] == 'multi_choice' else []
                     for option in selected:
                         page.get_by_label(option['label'], exact=True).check()
-                    field = page.get_by_placeholder('想补充就写这儿，可不填')
+                    field = page.get_by_placeholder('补一句；都不合适就不选，直接写想法')
                     expect(field).to_be_visible()
                     start_height = field.bounding_box()['height']
                     note = '  ' + id + ' 的补充原话\n<保留内容，不改写>  '
@@ -364,7 +364,7 @@ def run(out):
             page.locator('.previous-answer summary').click();expect(page.locator('.previous-answer blockquote')).to_be_visible();page.locator('.previous-answer summary').click()
             expect(page.locator('.previous-answer blockquote')).to_have_text('先让报名和取消有个统一入口。')
             expect(page.locator('input:checked')).to_have_count(0)
-            expect(page.locator('#confirm-answer')).to_have_count(0)
+            expect(page.locator('#confirm-answer')).to_be_hidden()
             expect(page.locator('.question-reason p')).to_be_hidden()
             page.screenshot(path=str(out/'02-question.png'))
             page.get_by_label('先通知，等对方确认',exact=True).click()
@@ -396,7 +396,8 @@ def run(out):
             expect(page.locator('.tree-node[data-local=true]')).to_have_count(5)
             expect(page.locator('#node-dialog')).to_be_hidden()
             open_flower(page,'capacity',edit=True)
-            page.get_by_label('按候补顺序自动递补',exact=True).click()
+            # While changing an answer, 好了 keeps the chosen option; clicking that option again would clear it.
+            expect(page.get_by_label('按候补顺序自动递补',exact=True)).to_be_checked();confirm(page)
             assert service.file.read_bytes()==source
             assert geometry==page.locator('.tree-branch').evaluate_all('a=>a.map(n=>n.getAttribute("d"))')
             page.get_by_role('button',name='等等，我再看看',exact=True).click()

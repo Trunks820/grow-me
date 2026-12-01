@@ -127,9 +127,9 @@ def expected_answer(node, preset, description):
     elif node['input'] == 'text':
         require(text.strip(), f'{description}须填写正文或设为待定。')
     elif node['input'] == 'single_choice':
-        require(len(selected) == 1, f'{description}须选择一项。')
+        require(len(selected) == 1 or (not selected and text.strip()), f'{description}须选择一项，或不选只写原话。')
     else:
-        require(selected, f'{description}须选择至少一项。')
+        require(selected or text.strip(), f'{description}须选择至少一项，或不选只写原话。')
     require(len(selected) < 2 or not any(o.get('exclusive') and o['id'] in selected for o in node['options']),
             f'{description}的互斥选项须单独选择。')
     return answer
@@ -349,7 +349,8 @@ class SimUser:
                     await fields.nth(index).set_checked(wanted)
             if answer.get('deferred'):
                 await self.button('先待定，以后再说').click()
-            elif not single:
+            elif not single or not answer['option_ids']:
+                # A single choice with no option is answered in the user's own words.
                 await self.button('好了').click()
         require(await self.marker(node['id']).get_attribute('data-local') == 'true',
                 f'第 {number} 轮第 {position} 题没有形成草稿。')
