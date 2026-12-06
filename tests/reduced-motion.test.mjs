@@ -151,3 +151,19 @@ test('motion does not depend on animation or transition events',()=>{
   assert.match(readFileSync(join(root,'assets/tree.mjs'),'utf8'),/matchMedia\('\(prefers-reduced-motion: reduce\)'\)/);
   assert.match(readFileSync(join(root,'assets/writer-shell.html'),'utf8'),/matchMedia\('\(prefers-reduced-motion: reduce\)'\)/);
 });
+
+test('settled updates and waiting breath reuse persistent SVG nodes without DOM churn',()=>{
+  const tree=interview(false);
+  const {canvas,view}=mount(false);
+  view.update(tree,{waiting:true});
+  for(let i=0;i<120&&canvas.dataset.growthStage!=='waiting';i++)flush(16);
+  assert.equal(canvas.dataset.growthStage,'waiting');
+  let created=0;
+  const origCreate=document.createElementNS;
+  document.createElementNS=(ns,tag)=>{created++;return origCreate(ns,tag);};
+  for(let i=0;i<30;i++)flush(16);
+  assert.equal(created,0,'waiting breath must not allocate new SVG elements');
+  view.update(tree,{drafts:new Map([['side',{option_ids:[],text:'draft'}]]),currentId:'side'});
+  flush(16);
+  assert.equal(created,0,'settled answer updates must reuse existing SVG elements');
+});

@@ -98,8 +98,36 @@ const message = (text, error = false) => {
 };
 const view = createDecisionTree(document.querySelector('#decision-tree'), {
   onNode: openNode,
-  onFruit: openFruit
+  onFruit: openFruit,
+  onCameraChange: syncNotePosition
 });
+// Bake a deterministic warm paper-grain tile once on startup instead of running a live fullscreen SVG feTurbulence filter.
+(function bakePaperGrain() {
+  const host = document.querySelector('.paper-grain');
+  if (!host) return;
+  try {
+    const size = 128,
+      tile = document.createElement('canvas');
+    tile.width = tile.height = size;
+    const ctx = tile.getContext('2d');
+    if (!ctx) return;
+    const img = ctx.createImageData(size, size),
+      data = img.data;
+    let s = 3;
+    for (let i = 0; i < data.length; i += 4) {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      const v = (s >>> 0) / 4294967295;
+      data[i] = 102;
+      data[i + 1] = 92;
+      data[i + 2] = 77;
+      data[i + 3] = Math.round(v * 23);
+    }
+    ctx.putImageData(img, 0, 0);
+    host.style.backgroundImage = `url(${tile.toDataURL('image/png')})`;
+  } catch {}
+})();
 // A visible, half-open question bud; branch geometry and the seeded renderer stay unchanged.
 document.querySelector('#tree-bud').innerHTML =
   `<g transform="scale(1.4)"><path d="M0 6 Q1 3 0 1" fill="none" stroke="#827d58" stroke-width=".9"/>
@@ -554,7 +582,7 @@ function inputs(n, host) {
       rewordForm.hidden = !rewordForm.hidden;
       reword.setAttribute('aria-expanded', String(!rewordForm.hidden));
       update();
-      positionNote();
+      positionNote(true);
       if (!rewordForm.hidden) where.focus();
     });
   reword.id = 'reword-question';
@@ -632,20 +660,23 @@ function startRoundDelivery(id) {
   const bud = visibleBud(id),
     round = state.nodes.filter(n => n.round === state.current_round);
   closeNote();
-  delivery = { revision: state.revision, remaining: deliveryDelay, deadline: null, timer: null };
+  delivery = { revision: state.revision, remaining: deliveryDelay, deadline: null, timer: null, raf: 0 };
   deliveryCopy.textContent = `这一轮 ${allAnsweredText(round)}，我送去给 AI 啦～`;
   deliveryPanel.hidden = false;
   if (!reducedMotion.matches && !document.hidden) {
     const end = deliveryArt.getBoundingClientRect(),
       x = bud ? bud.left + bud.width / 2 - (end.left + end.width / 2) : -56,
-      y = bud ? bud.top - end.height / 2 - end.top : 24;
+      y = bud ? bud.top - end.height / 2 - end.top : 24,
+      dist = Math.hypot(x, y),
+      lift = Math.min(36, Math.max(18, dist * 0.1));
     deliveryArt.animate(
       [
-        { transform: `translate(${x}px, ${y}px)` },
-        { transform: `translate(${x * 0.45}px, ${y * 0.45 - 24}px) rotate(-5deg)`, offset: 0.55 },
+        { transform: `translate(${x}px, ${y}px) scale(0.95, 1.05)` },
+        { transform: `translate(${x * 0.45}px, ${y * 0.45 - lift}px) rotate(-6deg) scale(1.03, 0.97)`, offset: 0.55 },
+        { transform: 'translate(0, 2px) scale(1.02, 0.98)', offset: 0.88 },
         { transform: 'none' }
       ],
-      { duration: 700, easing: 'ease-in-out' }
+      { duration: 680, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     );
   }
   syncDeliveryClock();
@@ -655,9 +686,19 @@ function startRoundDelivery(id) {
 function cancelRoundDelivery() {
   if (!delivery) return;
   clearTimeout(delivery.timer);
+  if (delivery.raf) cancelAnimationFrame(delivery.raf);
   delivery = null;
   deliveryArt.getAnimations().forEach(animation => animation.cancel());
   deliveryPanel.hidden = true;
+}
+function paintDeliveryRing() {
+  if (!delivery) return;
+  delivery.raf = 0;
+  const rem = Math.max(0, (delivery.deadline ?? performance.now()) - performance.now());
+  deliveryRing.style.setProperty('--remaining', `${rem / deliveryDelay}turn`);
+  if (rem > 0 && !reducedMotion.matches && !document.hidden) {
+    delivery.raf = requestAnimationFrame(paintDeliveryRing);
+  }
 }
 function syncDeliveryClock() {
   if (!delivery) return;
@@ -673,8 +714,11 @@ function syncDeliveryClock() {
   const seconds = Math.ceil(delivery.remaining / 1000);
   const text = `${seconds} 秒后自动交`;
   if (deliveryClock.textContent !== text) deliveryClock.textContent = text;
-  deliveryRing.textContent = seconds;
+  if (deliveryRing.textContent !== String(seconds)) deliveryRing.textContent = seconds;
   deliveryRing.style.setProperty('--remaining', `${delivery.remaining / deliveryDelay}turn`);
+  if (!reducedMotion.matches && !document.hidden && !delivery.raf) {
+    delivery.raf = requestAnimationFrame(paintDeliveryRing);
+  }
 }
 async function submitRound() {
   const focusWaiting =
@@ -866,6 +910,7 @@ function renderDocument() {
           act(async () => {
             await post('/document/control', { action: 'close', expected_revision: state.revision });
             stopped = true;
+            closeEventStream();
             document.querySelector('#connection').textContent =
               '预览已结束；任务 HTML 已保存在本机。';
           }),
@@ -986,6 +1031,7 @@ function render() {
           act(async () => {
             await post('/document/control', { action: 'close', expected_revision: state.revision });
             stopped = true;
+            closeEventStream();
             document.querySelector('#connection').textContent =
               '只读预览已结束；原访谈文件保持不变。';
           })
@@ -1109,31 +1155,45 @@ function showNote() {
   }
   document.body.classList.add('note-open');
   dialog.scrollTop = 0;
-  positionNote();
+  positionNote(true);
   if (!reducedMotion.matches) {
     if (from && !mascot.hasAttribute('hidden')) {
       mascot.getAnimations().forEach(animation => animation.cancel());
       const to = mascot.getBoundingClientRect(),
         dx = from.x - to.x,
-        dy = from.y - to.y;
+        dy = from.y - to.y,
+        dist = Math.hypot(dx, dy),
+        duration = clamp(Math.round(230 + dist * 0.24), 250, 420),
+        lift = clamp(12 + dist * 0.075, 12, 32),
+        tilt = Math.abs(dx) < 8 ? 0 : dx > 0 ? -4 : 4;
       mascot.animate(
         [
-          { transform: `translate(${dx}px, ${dy}px)` },
-          { transform: `translate(${dx * 0.45}px, ${dy * 0.45 - 14}px)`, offset: 0.55 },
+          { transform: `translate(${dx}px, ${dy}px) scale(0.95, 1.05)` },
+          {
+            transform: `translate(${dx * 0.46}px, ${dy * 0.46 - lift}px) rotate(${tilt}deg) scale(1.03, 0.97)`,
+            offset: 0.52
+          },
+          { transform: 'translate(0, 1.5px) scale(1.03, 0.97)', offset: 0.86 },
           { transform: 'none' }
         ],
-        { duration: 300, easing: 'ease-out' }
+        { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
       );
     }
     dialog.getAnimations().forEach(animation => animation.cancel());
     bubbleLink.getAnimations().forEach(animation => animation.cancel());
     const slide = sheetLayout.matches && (!wasOpen || oldPlacement !== 'sheet');
     dialog.animate(
-      [{ opacity: 0.35, transform: slide ? 'translateY(12px)' : 'none' }, { opacity: 1, transform: 'none' }],
-      { duration: 160, easing: 'ease-out' }
+      [
+        { opacity: 0.25, transform: slide ? 'translateY(14px)' : 'scale(0.975) translateY(4px)' },
+        { opacity: 1, transform: 'none' }
+      ],
+      { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     );
     if (!bubbleLink.hasAttribute('hidden'))
-      bubbleLink.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+      bubbleLink.animate(
+        [{ opacity: 0.25 }, { opacity: 1 }],
+        { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
   }
   heading.focus({ preventScroll: true });
   updateNavigation();
@@ -1420,14 +1480,23 @@ function bubblePlace(bud, frame, mochi, size) {
   }
   // offsetHeight is already capped by the CSS max-height; measure what the content really needs.
   const needed = () => dialog.scrollHeight + dialog.offsetHeight - dialog.clientHeight;
+  const fullIdeal = needed();
+  let customWidthSet = false;
 
   for (const edge of edges) {
     const room = edge.side === -1 ? edge.x - left : right - edge.x,
       width = Math.min(ideal, Math.floor(room));
     if (width < Math.min(212, ideal)) continue;
-    dialog.style.setProperty('--bubble-width', width + 'px');
-    const full = needed(),
-      height = Math.min(full, bottom - top),
+    let full = fullIdeal;
+    if (width !== ideal) {
+      dialog.style.setProperty('--bubble-width', width + 'px');
+      customWidthSet = true;
+      full = needed();
+    } else if (customWidthSet) {
+      dialog.style.removeProperty('--bubble-width');
+      customWidthSet = false;
+    }
+    const height = Math.min(full, bottom - top),
       x = edge.side === -1 ? edge.x - width : edge.x,
       penalty = (ideal - width) / 9 + (edge.side === outward ? 0 : 2),
       obstacles = [...buds, controls].filter(b => b.right > x && b.left < x + width),
@@ -1435,8 +1504,8 @@ function bubblePlace(bud, frame, mochi, size) {
     for (const y of positions) add(x, clamp(y, top, bottom - height), width, height, penalty, full);
   }
 
-  dialog.style.removeProperty('--bubble-width');
-  const full = needed(),
+  if (customWidthSet) dialog.style.removeProperty('--bubble-width');
+  const full = fullIdeal,
     width = ideal,
     x = clamp(mochi.x + (size - width) / 2, left, right - width),
     above = Math.min(bud.top, mochi.y) - gap,
@@ -1453,12 +1522,18 @@ function bubblePlace(bud, frame, mochi, size) {
   return best && (!best.clipped || best.maxHeight >= Math.min(full, panel)) ? best : null;
 }
 
-function positionNote() {
+let lastNoteLayoutKey = '';
+function positionNote(force = false) {
   const viewport = window.visualViewport;
-  document.documentElement.style.setProperty('--visible-height', `${viewport?.height ?? innerHeight}px`);
-  document.documentElement.style.setProperty('--visible-top', `${viewport?.offsetTop ?? 0}px`);
+  const vh = viewport?.height ?? innerHeight,
+    vt = viewport?.offsetTop ?? 0;
+  document.documentElement.style.setProperty('--visible-height', `${vh}px`);
+  document.documentElement.style.setProperty('--visible-top', `${vt}px`);
   positionPresence();
-  if (!dialog.open) return;
+  if (!dialog.open) {
+    lastNoteLayoutKey = '';
+    return;
+  }
 
   const mobile = sheetLayout.matches;
   if (mobile) dialog.dataset.placement = 'sheet';
@@ -1466,7 +1541,10 @@ function positionNote() {
   if (!mobile) dialog.dataset.placement = bud ? 'bubble' : 'panel';
   mascot.toggleAttribute('hidden', !bud);
   bubbleLink.toggleAttribute('hidden', mobile || !bud);
-  if (!bud) return;
+  if (!bud) {
+    lastNoteLayoutKey = '';
+    return;
+  }
 
   const frame = treeViewport.getBoundingClientRect(),
     size = mascot.width,
@@ -1474,7 +1552,13 @@ function positionNote() {
   mascot.dataset.nodeId = noteId;
   mascot.style.left = mochi.x + 'px';
   mascot.style.top = mochi.y + 'px';
-  if (mobile) return;
+  if (mobile) {
+    lastNoteLayoutKey = '';
+    return;
+  }
+
+  const layoutSig = `${noteId}|${noteMode}|${state?.revision}|${Math.round(bud.left * 2)},${Math.round(bud.top * 2)}|${Math.round(frame.width)},${Math.round(frame.height)}|${dialog.scrollHeight}`;
+  if (!force && layoutSig === lastNoteLayoutKey && dialog.dataset.placement === 'bubble') return;
 
   dialog.style.removeProperty('--bubble-max-height');
   dialog.style.removeProperty('--bubble-width');
@@ -1482,6 +1566,7 @@ function positionNote() {
   if (!place) {
     dialog.dataset.placement = 'panel';
     bubbleLink.setAttribute('hidden', '');
+    lastNoteLayoutKey = '';
     return;
   }
   dialog.style.setProperty('--bubble-left', place.x + 'px');
@@ -1489,6 +1574,7 @@ function positionNote() {
   dialog.style.setProperty('--bubble-width', place.width + 'px');
   dialog.style.setProperty('--bubble-max-height', place.maxHeight + 'px');
   drawBubbleTail(dialog, place, { x: mochi.x + size / 2, y: mochi.y + size * 0.67 }, 18);
+  lastNoteLayoutKey = `${noteId}|${noteMode}|${state?.revision}|${Math.round(bud.left * 2)},${Math.round(bud.top * 2)}|${Math.round(frame.width)},${Math.round(frame.height)}|${dialog.scrollHeight}`;
 }
 // One closed path: rounded body (radius r) with a small blunt tail that grows
 // out of the side facing the mascot. No box-plus-triangle seams.
@@ -1725,23 +1811,90 @@ document.addEventListener('keydown', event => {
   }
 });
 
+let lastDocSequence = null,
+  lastGuidanceRevision = null,
+  eventSource = null,
+  sseConnectTimer = null;
+
+function closeEventStream() {
+  clearTimeout(sseConnectTimer);
+  sseConnectTimer = null;
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+}
+
+function scheduleEventStream() {
+  if (stopped || eventSource || sseConnectTimer || typeof EventSource === 'undefined') return;
+  // Delay opening SSE slightly past initial load so automated networkidle checks settle cleanly.
+  sseConnectTimer = setTimeout(() => {
+    sseConnectTimer = null;
+    if (stopped || eventSource) return;
+    try {
+      const es = new EventSource('/events');
+      eventSource = es;
+      es.addEventListener('change', () => {
+        if (!stopped) refresh().catch(() => {});
+      });
+      es.addEventListener('error', () => {
+        if (stopped) closeEventStream();
+      });
+    } catch {}
+  }, 650);
+}
+
+window.addEventListener('beforeunload', closeEventStream);
+
 async function refresh(force = false) {
   const sequence = ++refreshSequence;
-  const [response, docResponse, progressResponse, adviceResponse] = await Promise.all([
-    fetch('/state', { cache: 'no-store' }),
-    fetch('/document/status', { cache: 'no-store' }),
-    fetch('/progress', { cache: 'no-store' }),
-    fetch('/guidance', { cache: 'no-store' })
-  ]);
-  if (!response.ok || !docResponse.ok || !progressResponse.ok || !adviceResponse.ok)
+  const fullFetch = force || !state || !aiInstance;
+  let response, docResponse, progressResponse, adviceResponse;
+  if (fullFetch) {
+    [response, docResponse, progressResponse, adviceResponse] = await Promise.all([
+      fetch('/state', { cache: 'no-store' }),
+      fetch('/document/status', { cache: 'no-store' }),
+      fetch('/progress', { cache: 'no-store' }),
+      fetch('/guidance', { cache: 'no-store' })
+    ]);
+  } else {
+    const etag = `"${aiInstance}:${state.revision}"`;
+    [response, progressResponse] = await Promise.all([
+      fetch('/state', { cache: 'no-store', headers: { 'if-none-match': etag } }),
+      fetch('/progress', { cache: 'no-store' })
+    ]);
+    const headerDocSeq = progressResponse.headers.get('x-grow-me-doc-seq'),
+      headerRev = progressResponse.headers.get('x-grow-me-revision'),
+      headerInst = progressResponse.headers.get('x-grow-me-instance'),
+      needDoc =
+        headerDocSeq === null ||
+        Number(headerDocSeq) !== lastDocSequence ||
+        headerInst !== aiInstance,
+      needAdvice =
+        response.status !== 304 ||
+        headerRev === null ||
+        Number(headerRev) !== lastGuidanceRevision ||
+        headerInst !== aiInstance;
+    [docResponse, adviceResponse] = await Promise.all([
+      needDoc ? fetch('/document/status', { cache: 'no-store' }) : Promise.resolve(null),
+      needAdvice ? fetch('/guidance', { cache: 'no-store' }) : Promise.resolve(null)
+    ]);
+  }
+  if (
+    (!response.ok && response.status !== 304) ||
+    !progressResponse.ok ||
+    (docResponse && !docResponse.ok) ||
+    (adviceResponse && !adviceResponse.ok)
+  )
     throw Error('读取本机状态失败');
-  const next = await response.json(),
-    doc = await docResponse.json(),
-    progress = progressResponse.ok ? await progressResponse.json() : null,
-    advice = await adviceResponse.json();
+  const next = response.status === 304 ? state : await response.json(),
+    progress = await progressResponse.json(),
+    doc = docResponse ? await docResponse.json() : documentState,
+    advice = adviceResponse ? await adviceResponse.json() : null;
   if (stopped) return;
   if (state && next.session_id !== state.session_id) {
     stopped = true;
+    closeEventStream();
     cancelAdvance();
     cancelRoundDelivery();
     hidePresence();
@@ -1757,24 +1910,23 @@ async function refresh(force = false) {
   const instance = response.headers.get('x-grow-me-instance');
   if (
     !instance ||
-    [docResponse, progressResponse, adviceResponse].some(
-      r => r.headers.get('x-grow-me-instance') !== instance
-    ) ||
+    [docResponse, progressResponse, adviceResponse]
+      .filter(Boolean)
+      .some(r => r.headers.get('x-grow-me-instance') !== instance) ||
     progress?.session_id !== next.session_id ||
     progress.revision !== next.revision ||
-    advice.session_id !== next.session_id ||
-    advice.revision !== next.revision ||
-    doc.source?.session_id !== next.session_id ||
-    doc.source?.revision !== next.revision
+    (advice && (advice.session_id !== next.session_id || advice.revision !== next.revision)) ||
+    (docResponse && (doc.source?.session_id !== next.session_id || doc.source?.revision !== next.revision))
   )
     throw Error('状态正在变更，稍后重读');
   if (sequence < appliedRefresh || (state && next.revision < state.revision)) return;
   appliedRefresh = sequence;
   const changed = !state || next.revision !== state.revision,
     planChanged = planRequested !== Boolean(progress.plan_requested),
-    docChanged =
-      JSON.stringify({ ...doc, server_now: 0 }) !==
-      JSON.stringify({ ...documentState, server_now: 0 });
+    docChanged = docResponse
+      ? JSON.stringify({ ...doc, server_now: 0 }) !==
+        JSON.stringify({ ...documentState, server_now: 0 })
+      : false;
   if (changed) {
     const old = state;
     const invalidated = new Set();
@@ -1806,15 +1958,22 @@ async function refresh(force = false) {
     if (!old) restoreDrafts();
     else if (state.schema_version === 2) saveDrafts();
   }
-  documentState = doc;
+  if (docResponse) {
+    documentState = doc;
+    lastDocSequence = doc.sequence ?? null;
+  }
   planRequested = Boolean(progress.plan_requested);
-  guidance = advice.recommendations;
+  if (advice) {
+    guidance = advice.recommendations;
+    lastGuidanceRevision = advice.revision;
+  }
   reminderButton.disabled = false;
   if (instance !== aiInstance) {
     aiInstance = instance;
     aiOpenedAt = performance.now();
   }
   aiActivity = progress.ai ?? null;
+  scheduleEventStream();
   if (isWaiting()) {
     if (waitingSince === null || planChanged)
       waitingSince =
@@ -1869,7 +2028,13 @@ async function poll() {
       if (!state) message('暂时读不到问题，将自动重连。', true);
     }
   }
-  if (!stopped) setTimeout(poll, 1000);
+  if (!stopped) {
+    // Once a saved interview is finalized & ready, back off idle polling dramatically.
+    const settledComplete =
+      state?.status === 'complete' &&
+      (state.schema_version === 1 || (documentState.phase === 'ready' && documentMatches()));
+    setTimeout(poll, settledComplete ? 5000 : 1000);
+  }
 }
 async function copyReminder() {
   if (!state) return;

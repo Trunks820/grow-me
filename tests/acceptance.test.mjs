@@ -171,3 +171,44 @@ test('a reopened old decision keeps wait pending even if the latest unrelated ro
   await post(url, '/decision', { id: 'A', expected_revision: 1, answer: old.answer });
   assert.equal(JSON.parse((await curl(url + '/wait?round=2')).stdout).status, 'answered');
 });
+
+test('conditional ETag 304 and SSE /events push notify state mutations and close cleanly on finish', async t => {
+  const { url, child } = await start(t);
+  const first = await fetch(url + '/state');
+  const etag = first.headers.get('etag');
+  assert.ok(etag);
+  const notMod = await fetch(url + '/state', { headers: { 'if-none-match': etag } });
+  assert.equal(notMod.status, 304);
+  assert.equal(await notMod.text(), '');
+
+  const controller = new AbortController();
+  const sse = await fetch(url + '/events', { signal: controller.signal });
+  assert.equal(sse.status, 200);
+  assert.match(sse.headers.get('content-type'), /^text\/event-stream/);
+  const reader = sse.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  const readUntil = async needle => {
+    while (!buf.includes(needle)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+    }
+    return buf;
+  };
+  await readUntil('event: ready');
+  const res = await post(url, '/submit', { round: 1, expected_revision: 0, answers: allAnswers });
+  assert.equal(res.status, 200);
+  await readUntil('event: change');
+  assert.match(buf, /"revision":1/);
+  const updated = await fetch(url + '/state', { headers: { 'if-none-match': etag } });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).revision, 1);
+
+  // Active SSE clients must not block /finish from shutting down promptly.
+  const exit = once(child, 'exit');
+  assert.equal((await post(url, '/finish', { expected_revision: 1 })).status, 200);
+  const [code] = await exit;
+  assert.equal(code, 0);
+  controller.abort();
+});

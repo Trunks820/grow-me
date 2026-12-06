@@ -126,8 +126,8 @@ export function validateDocument(
 }
 
 export class DocumentBridge {
-  constructor({ getTree, save, file, stop, onEvent = () => {} }) {
-    Object.assign(this, { getTree, save, file, stop, onEvent });
+  constructor({ getTree, save, file, stop, onEvent = () => {}, onChange = () => {} }) {
+    Object.assign(this, { getTree, save, file, stop, onEvent, onChange });
     this.waiters = new Set();
     this.sequence = 0;
     this.phase = 'idle';
@@ -199,6 +199,7 @@ export class DocumentBridge {
     this.updatedAt = Date.now();
     for (const waiter of [...this.waiters])
       if (this.sequence > waiter.after) waiter.done(this.status());
+    this.onChange();
   }
   onMutation() {
     if (this.getTree().status === 'active') {

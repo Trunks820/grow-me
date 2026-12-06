@@ -112,7 +112,34 @@ async function serve(arg, output) {
   );
   const waiters = new Set();
   const aiWaiters = new Set();
+  const sseClients = new Set();
   const instanceId = randomUUID();
+  let stateCache = { revision: -1, buf: null };
+  let guidanceCache = { revision: -1, buf: null };
+  function invalidateCaches() {
+    stateCache = { revision: -1, buf: null };
+    guidanceCache = { revision: -1, buf: null };
+  }
+  function broadcastChange(kind = 'state') {
+    if (!sseClients.size || closing) return;
+    const payload = `event: change\ndata: ${JSON.stringify({
+      kind,
+      revision: tree.revision,
+      doc_sequence: documents?.sequence ?? 0,
+      instance_id: instanceId
+    })}\n\n`;
+    for (const client of [...sseClients]) {
+      if (client.destroyed || client.writableEnded) {
+        sseClients.delete(client);
+        continue;
+      }
+      try {
+        client.write(payload);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
   const appVersion = JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8')
   ).version;
@@ -129,6 +156,7 @@ async function serve(arg, output) {
       for (const waiter of aiWaiters)
         if (progress.eventsAfter(waiter.afterSequence, waiter.afterRevision).length)
           waiter.done('event');
+      broadcastChange('user_event');
     }
   });
   const heartbeatSweep = setInterval(() => progress.sweep(), 1000);
@@ -140,8 +168,10 @@ async function serve(arg, output) {
     writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', 'utf8');
     renameSync(temp, stateFile);
     tree = next;
+    invalidateCaches();
     documents?.onMutation();
     progress.onMutation(cause);
+    broadcastChange(cause ?? 'state');
     for (const waiter of [...waiters]) {
       const result = roundResult(tree, waiter.round);
       if (result) waiter.done(result);
@@ -244,6 +274,12 @@ async function serve(arg, output) {
     for (const waiter of [...waiters])
       waiter.done({ status: 'closed', round: waiter.round, revision: tree.revision });
     for (const waiter of aiWaiters) waiter.done('service_closed');
+    for (const client of [...sseClients]) {
+      try {
+        client.end();
+      } catch {}
+    }
+    sseClients.clear();
     server.close();
     server.closeIdleConnections();
     setTimeout(() => server.closeAllConnections(), 1000).unref();
@@ -253,7 +289,8 @@ async function serve(arg, output) {
     save,
     file: documentFile,
     stop,
-    onEvent: (event, detail) => runtimeLog.append(event, detail)
+    onEvent: (event, detail) => runtimeLog.append(event, detail),
+    onChange: () => broadcastChange('document')
   });
   const server = http.createServer(async (req, res) => {
     try {
@@ -263,7 +300,7 @@ async function serve(arg, output) {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
           'content-security-policy':
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
         });
         return res.end(page);
       }
@@ -295,10 +332,37 @@ async function serve(arg, output) {
         });
         return res.end(mascotImages.get(url.pathname));
       }
+      if (req.method === 'GET' && url.pathname === '/events') {
+        if (closing) return json(res, 503, { error: 'service closing' });
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-grow-me-instance': instanceId
+        });
+        res.write(
+          `event: ready\ndata: ${JSON.stringify({
+            revision: tree.revision,
+            doc_sequence: documents.sequence,
+            instance_id: instanceId
+          })}\n\n`
+        );
+        sseClients.add(res);
+        req.on('close', () => sseClients.delete(res));
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/document/status')
         return json(res, 200, documents.status());
-      if (req.method === 'GET' && url.pathname === '/progress')
-        return json(res, 200, progress.status());
+      if (req.method === 'GET' && url.pathname === '/progress') {
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-grow-me-instance': instanceId,
+          'x-grow-me-revision': String(tree.revision),
+          'x-grow-me-doc-seq': String(documents.sequence)
+        });
+        return res.end(JSON.stringify(progress.status()));
+      }
       if (req.method === 'GET' && url.pathname === '/document/wait')
         return documents.wait(req, res, Number(url.searchParams.get('after') ?? 0), waitMs, json);
       if (req.method === 'GET' && url.pathname === '/document') {
@@ -331,15 +395,61 @@ async function serve(arg, output) {
         });
         return res.end(content);
       }
-      if (req.method === 'GET' && url.pathname === '/state') return json(res, 200, tree);
-      if (req.method === 'GET' && url.pathname === '/guidance')
-        return json(res, 200, {
-          session_id: tree.session_id,
-          revision: tree.revision,
-          recommendations: Object.fromEntries(
-            tree.nodes.filter(n => n.recommendation).map(n => [n.id, recommendationView(tree, n)])
-          )
+      if (req.method === 'GET' && url.pathname === '/state') {
+        const etag = `"${instanceId}:${tree.revision}"`;
+        if (req.headers['if-none-match'] === etag) {
+          res.writeHead(304, {
+            etag,
+            'cache-control': 'no-store',
+            'x-grow-me-instance': instanceId
+          });
+          return res.end();
+        }
+        if (stateCache.revision !== tree.revision || !stateCache.buf) {
+          stateCache = { revision: tree.revision, buf: Buffer.from(JSON.stringify(tree)) };
+        }
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          etag,
+          'x-grow-me-instance': instanceId
         });
+        return res.end(stateCache.buf);
+      }
+      if (req.method === 'GET' && url.pathname === '/guidance') {
+        const etag = `"${instanceId}:${tree.revision}"`;
+        if (req.headers['if-none-match'] === etag) {
+          res.writeHead(304, {
+            etag,
+            'cache-control': 'no-store',
+            'x-grow-me-instance': instanceId
+          });
+          return res.end();
+        }
+        if (guidanceCache.revision !== tree.revision || !guidanceCache.buf) {
+          guidanceCache = {
+            revision: tree.revision,
+            buf: Buffer.from(
+              JSON.stringify({
+                session_id: tree.session_id,
+                revision: tree.revision,
+                recommendations: Object.fromEntries(
+                  tree.nodes
+                    .filter(n => n.recommendation)
+                    .map(n => [n.id, recommendationView(tree, n)])
+                )
+              })
+            )
+          };
+        }
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          etag,
+          'x-grow-me-instance': instanceId
+        });
+        return res.end(guidanceCache.buf);
+      }
       if (req.method === 'GET' && url.pathname === '/recovery') {
         const ai = progress.status().ai;
         return json(res, 200, {
@@ -428,7 +538,9 @@ async function serve(arg, output) {
             ownerPid: data.owner_pid
           };
           if (url.pathname === '/ai/wait') return waitForAiEvent(res, cursor);
-          return json(res, 200, progress.checkIn(cursor));
+          const checked = progress.checkIn(cursor);
+          broadcastChange('ai_check');
+          return json(res, 200, checked);
         }
         if (['/ai/heartbeat', '/ai/telemetry', '/ai/work'].includes(url.pathname)) {
           if (
@@ -466,6 +578,7 @@ async function serve(arg, output) {
                 ownerPid: data.owner_pid,
                 reason: data.reason
               });
+            broadcastChange('heartbeat');
             return json(res, 200, {
               session_id: tree.session_id,
               revision: tree.revision,

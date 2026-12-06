@@ -6,6 +6,13 @@ const J = i => {
   return x - Math.floor(x);
 };
 const ease = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+const easeOutBack = t => {
+  const x = clamp(t, 0, 1);
+  if (x === 0 || x === 1) return x;
+  const c1 = 1.35,
+    c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+};
 const trunkBaseWidth = round => 12 + 2.4 * Math.min(6, Math.max(1, round));
 const trunkTaper = 1.7;
 const taperWidth = (base, tip, t, power) => base + (tip - base) * Math.pow(t, power);
@@ -33,12 +40,30 @@ const flowerBounds = flowers.reduce((bounds, flower) => {
 }, { left: 0, right: 0, top: 0, bottom: 0 });
 const flowerWidth = flowerBounds.right - flowerBounds.left,
   flowerHeight = flowerBounds.bottom - flowerBounds.top;
-function seed(id) {
-  let h = 2166136261;
-  for (const c of id) {
+function seedUpdate(h, str) {
+  for (const c of str) {
     h ^= c.codePointAt(0);
     h = Math.imul(h, 16777619);
   }
+  return h;
+}
+function seed(id) {
+  return seedUpdate(2166136261, id) >>> 0;
+}
+function seedAvoid(prefixHash, trial) {
+  let h = prefixHash;
+  if (trial >= 100) {
+    h ^= 48 + Math.floor(trial / 100);
+    h = Math.imul(h, 16777619);
+  }
+  if (trial >= 10) {
+    h ^= 48 + (Math.floor(trial / 10) % 10);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= 48 + (trial % 10);
+  h = Math.imul(h, 16777619);
+  h ^= 93; // ']'
+  h = Math.imul(h, 16777619);
   return h >>> 0;
 }
 const point = (p, t) => {
@@ -49,66 +74,99 @@ const point = (p, t) => {
   };
 };
 export function branchPoints(n) {
-  return Array.from({ length: 17 }, (_, k) => {
-    const p = point(n, k / 16),
-      dx = n.x - n.px,
-      dy = n.y - n.py,
-      L = Math.hypot(dx, dy) || 1,
-      w = Math.sin((k / 16) * Math.PI) * (J(n.seed * 17 + k) - 0.5) * 2.2;
-    return [p.x - (dy / L) * w, p.y + (dx / L) * w];
-  });
+  const dx = n.x - n.px,
+    dy = n.y - n.py,
+    L = Math.hypot(dx, dy) || 1,
+    nx = -dy / L,
+    ny = dx / L,
+    pts = new Array(17);
+  for (let k = 0; k < 17; k++) {
+    const t = k / 16,
+      u = 1 - t,
+      px = u * u * n.px + 2 * u * t * n.cx + t * t * n.x,
+      py = u * u * n.py + 2 * u * t * n.cy + t * t * n.y,
+      w = Math.sin(t * Math.PI) * (J(n.seed * 17 + k) - 0.5) * 2.2;
+    pts[k] = [px + nx * w, py + ny * w];
+  }
+  return pts;
 }
 function taperedOutline(points, w0, w1, progress = 1, power = 1) {
   if (progress <= 0) return [];
   const f = clamp(progress, 0, 1),
     last = (points.length - 1) * f,
-    list = points.slice(0, Math.floor(last) + 1);
-  if (last % 1) {
-    const a = points[Math.floor(last)],
+    floorLast = Math.floor(last),
+    list = points.slice(0, floorLast + 1);
+  const rem = last % 1;
+  if (rem) {
+    const a = points[floorLast],
       b = points[Math.ceil(last)];
-    list.push([a[0] + (b[0] - a[0]) * (last % 1), a[1] + (b[1] - a[1]) * (last % 1)]);
+    list.push([a[0] + (b[0] - a[0]) * rem, a[1] + (b[1] - a[1]) * rem]);
   }
-  if (list.length < 2) list.push([...list[0]]);
-  const left = [],
-    right = [];
-  list.forEach((q, k) => {
-    const a = list[Math.min(k + 1, list.length - 1)],
-      b = list[Math.max(k - 1, 0)],
+  if (list.length < 2) list.push([list[0][0], list[0][1]]);
+  const len = list.length,
+    denom = len - 1,
+    out = new Array(len * 2);
+  for (let k = 0; k < len; k++) {
+    const q = list[k],
+      a = list[k + 1 < len ? k + 1 : denom],
+      b = list[k > 0 ? k - 1 : 0],
       dx = a[0] - b[0],
       dy = a[1] - b[1],
       d = Math.hypot(dx, dy) || 1,
       w =
-        (taperWidth(w0, w1, (k / (list.length - 1)) * f, power) / 2) *
-        (1 + Math.sin(k * 2.3 + w0) * 0.12);
-    left.push([q[0] - (dy / d) * w, q[1] + (dx / d) * w]);
-    right.push([q[0] + (dy / d) * w, q[1] - (dx / d) * w]);
-  });
-  return left.concat(right.reverse());
+        (taperWidth(w0, w1, (k / denom) * f, power) / 2) *
+        (1 + Math.sin(k * 2.3 + w0) * 0.12),
+      ox = (dy / d) * w,
+      oy = (dx / d) * w;
+    out[k] = [q[0] - ox, q[1] + oy];
+    out[len * 2 - 1 - k] = [q[0] + ox, q[1] - oy];
+  }
+  return out;
 }
 export function taper(points, w0, w1, progress = 1, power = 1) {
   const outline = taperedOutline(points, w0, w1, progress, power);
-  if (!outline.length) return '';
-  const format = q => q.map(x => x.toFixed(2)).join(' ');
-  return (
-    'M' +
-    format(outline[0]) +
-    outline
-      .map((p, k) => {
-        const a = outline[(k - 1 + outline.length) % outline.length],
-          q = outline[(k + 1) % outline.length],
-          b = outline[(k + 2) % outline.length];
-        return (
-          'C' +
-          format([p[0] + (q[0] - a[0]) / 6, p[1] + (q[1] - a[1]) / 6]) +
-          ' ' +
-          format([q[0] - (b[0] - p[0]) / 6, q[1] - (b[1] - p[1]) / 6]) +
-          ' ' +
-          format(q)
-        );
-      })
-      .join('') +
-    'Z'
-  );
+  const len = outline.length;
+  if (!len) return '';
+  let d = 'M' + outline[0][0].toFixed(2) + ' ' + outline[0][1].toFixed(2);
+  for (let k = 0; k < len; k++) {
+    const p = outline[k],
+      a = outline[(k - 1 + len) % len],
+      q = outline[(k + 1) % len],
+      b = outline[(k + 2) % len];
+    d +=
+      'C' +
+      (p[0] + (q[0] - a[0]) / 6).toFixed(2) +
+      ' ' +
+      (p[1] + (q[1] - a[1]) / 6).toFixed(2) +
+      ' ' +
+      (q[0] - (b[0] - p[0]) / 6).toFixed(2) +
+      ' ' +
+      (q[1] - (b[1] - p[1]) / 6).toFixed(2) +
+      ' ' +
+      q[0].toFixed(2) +
+      ' ' +
+      q[1].toFixed(2);
+  }
+  return d + 'Z';
+}
+function washCloudPath(n) {
+  const rx = 26 + J(n.seed + 101) * 14,
+    ry = 18 + J(n.seed + 102) * 12,
+    cx = n.bloomX + n.side * 4,
+    cy = n.bloomY + 2,
+    cloud = new Array(8);
+  for (let k = 0; k < 8; k++) {
+    const a = (k * Math.PI) / 4,
+      scale = 0.72 + J(n.seed + 110 + k) * 0.42;
+    cloud[k] = [cx + Math.cos(a) * rx * scale, cy + Math.sin(a) * ry * scale];
+  }
+  let d = `M${(cloud[7][0] + cloud[0][0]) / 2} ${(cloud[7][1] + cloud[0][1]) / 2}`;
+  for (let k = 0; k < 8; k++) {
+    const p = cloud[k],
+      next = cloud[(k + 1) & 7];
+    d += `Q${p[0]} ${p[1]} ${(p[0] + next[0]) / 2} ${(p[1] + next[1]) / 2}`;
+  }
+  return d + 'Z';
 }
 function curvedTwig(start, end, bend, width, tipWidth = 0.3) {
   const dx = end[0] - start[0],
@@ -170,9 +228,14 @@ export function layoutTree(tree) {
     counts = new Map(),
     segment = new Map(),
     tops = new Map();
-  for (const { node } of graph) counts.set(node.round, (counts.get(node.round) || 0) + 1);
+  let maxRound = 0;
+  for (const { node } of graph) {
+    counts.set(node.round, (counts.get(node.round) || 0) + 1);
+    if (node.round > maxRound) maxRound = node.round;
+  }
   let top = 695;
-  for (let r = 1; r <= (tree.current_round ?? Math.max(...graph.map(e => e.node.round))); r++) {
+  const totalRounds = tree.current_round ?? maxRound;
+  for (let r = 1; r <= totalRounds; r++) {
     segment.set(
       r,
       r === 1
@@ -216,6 +279,8 @@ export function layoutTree(tree) {
   );
   const tx = y => 480 + 0.07 * (885 - y) + 16 * Math.sin((885 - y) / 150),
     positions = new Map(),
+    placedX = [],
+    placedY = [],
     rootCount = new Map(),
     kidCount = new Map();
   let side = J(treeSeed) < 0.5 ? 1 : -1;
@@ -223,6 +288,10 @@ export function layoutTree(tree) {
     const { node } = entry,
       r = node.round,
       s = seed(JSON.stringify([tree.session_id, node.id])),
+      avoidPrefixHash = seedUpdate(
+        2166136261,
+        JSON.stringify([tree.session_id, node.id, 'avoid']).slice(0, -1) + ','
+      ),
       parent = positions.get(entry.parentId),
       n = {
         id: node.id,
@@ -251,19 +320,44 @@ export function layoutTree(tree) {
       baseAngle = parent.angle + (k % 2 ? -1 : 1) * (16 + k * 3) * (parent.side > 0 ? 1 : -1) * -1;
       n.width = Math.max(1.6, parent.width * 0.45);
     }
+    const bendFactor = (16 + J(s + 3) * 24) * n.side,
+      liftFactor = 18 + J(s + 4) * 16;
+    // Pre-compute invariant root-band values outside the trial loop.
+    let rootPy, rootPx, rootBaseLen, rootBaseTilt;
+    if (!parent) {
+      const band = rootBands.get(r),
+        size = rootsByRound.get(r).length,
+        span = band.bottom - band.top,
+        pad = Math.min(22, span * 0.2),
+        step = (span - pad * 2) / Math.max(1, size - 1);
+      rootPy =
+        size === 1
+          ? band.top + span * 0.45
+          : band.bottom - pad - step * (k - 1) + (J(s + 77) - 0.5) * Math.min(10, step * 0.24);
+      rootPx = tx(rootPy);
+      const crownLevel = clamp((rootPy - top) / (695 - top), 0, 1),
+        lengthScale =
+          1 + Math.min(1, (stage - 1) / 4) * (-0.2 + 0.24 * Math.sin(Math.PI * crownLevel));
+      rootBaseLen =
+        clamp(100 + 20 * counts.get(r) - 6 * r, 130, 240) *
+        (stage === 1 ? 0.78 : 1) *
+        (loneTop ? 0.8 : 1) *
+        lengthScale *
+        (0.68 + 0.42 * crownLevel);
+      rootBaseTilt = 20 + 36 * (1 - crownLevel);
+    }
     // Keep the existing session/node seed and bounded Bezier variation. Reserve
     // space for the actual flower/leaf targets, rather than unadorned wood tips.
     let best,
       bestGap = -Infinity,
       bestClear = false;
-    const attempts = 192;
+    const attempts = 192,
+      placedLen = placedX.length;
     for (let trial = 0; trial < attempts * 3; trial++) {
       const widerFork = trial >= attempts * 2;
       if (trial === attempts * 2 && (!parent || bestClear)) break;
       const branchTrial = trial % attempts;
-      const candidateSeed = branchTrial
-        ? seed(JSON.stringify([tree.session_id, node.id, 'avoid', branchTrial]))
-        : s;
+      const candidateSeed = branchTrial ? seedAvoid(avoidPrefixHash, branchTrial) : s;
       const angleRange = parent ? (widerFork ? 46 : 26) : 22;
       const candidate = { angle: baseAngle + (J(candidateSeed) - 0.5) * angleRange };
       if (parent) {
@@ -274,37 +368,19 @@ export function layoutTree(tree) {
         const length = Math.max(62, parent.length * (0.45 + J(candidateSeed + 9) * 0.25));
         candidate.length = widerFork ? length * (1 + J(candidateSeed + 66) * 0.3) : length;
       } else {
-        const band = rootBands.get(r),
-          size = rootsByRound.get(r).length,
-          span = band.bottom - band.top,
-          pad = Math.min(22, span * 0.2),
-          step = (span - pad * 2) / Math.max(1, size - 1);
-        candidate.py =
-          size === 1
-            ? band.top + span * 0.45
-            : band.bottom - pad - step * (k - 1) + (J(s + 77) - 0.5) * Math.min(10, step * 0.24);
-        candidate.px = tx(candidate.py);
-        const crownLevel = clamp((candidate.py - top) / (695 - top), 0, 1),
-          lengthScale =
-            1 + Math.min(1, (stage - 1) / 4) * (-0.2 + 0.24 * Math.sin(Math.PI * crownLevel));
-        candidate.length =
-          clamp(100 + 20 * counts.get(r) - 6 * r, 130, 240) *
-          (stage === 1 ? 0.78 : 1) *
-          (loneTop ? 0.8 : 1) *
-          (0.85 + J(candidateSeed + 50) * 0.3) *
-          lengthScale *
-          (0.68 + 0.42 * crownLevel);
+        candidate.py = rootPy;
+        candidate.px = rootPx;
+        candidate.length = rootBaseLen * (0.85 + J(candidateSeed + 50) * 0.3);
         if (!loneTop) {
-          const tilt = 20 + 36 * (1 - crownLevel);
-          candidate.angle = (n.side > 0 ? -tilt : -180 + tilt) + (J(candidateSeed) - 0.5) * 16;
+          candidate.angle =
+            (n.side > 0 ? -rootBaseTilt : -180 + rootBaseTilt) + (J(candidateSeed) - 0.5) * 16;
         }
       }
       const angle = (candidate.angle * Math.PI) / 180;
       candidate.x = candidate.px + Math.cos(angle) * candidate.length;
       candidate.y = candidate.py + Math.sin(angle) * candidate.length;
-      candidate.cx =
-        (candidate.px + candidate.x) / 2 + Math.sin(angle) * (16 + J(s + 3) * 24) * n.side;
-      candidate.cy = (candidate.py + candidate.y) / 2 - 18 - J(s + 4) * 16;
+      candidate.cx = (candidate.px + candidate.x) / 2 + Math.sin(angle) * bendFactor;
+      candidate.cy = (candidate.py + candidate.y) / 2 - liftFactor;
       // On crowded branches, retry a spot farther in from the tip.
       const flowerPosition = J(candidateSeed + 88),
         nearTip = trial < attempts;
@@ -323,10 +399,11 @@ export function layoutTree(tree) {
       candidate.bloomY = bloom.y;
       let gap = Infinity,
         clear = true;
-      for (const p of positions.values()) {
-        const dx = Math.abs(p.bloomX - bloom.x) * xScale,
-          dy = Math.abs(p.bloomY - bloom.y) * yScale;
-        gap = Math.min(gap, Math.hypot(dx, dy));
+      for (let pi = 0; pi < placedLen; pi++) {
+        const dx = Math.abs(placedX[pi] - bloom.x) * xScale,
+          dy = Math.abs(placedY[pi] - bloom.y) * yScale;
+        const dist = Math.hypot(dx, dy);
+        if (dist < gap) gap = dist;
         if (dx < flowerWidth && dy < flowerHeight) clear = false;
       }
       // Reserve room for the entire cluster even while the question is a bud.
@@ -344,9 +421,13 @@ export function layoutTree(tree) {
       n.width = Math.min(n.width, Math.max(2.4, trunkWidth * 0.85));
     }
     positions.set(n.id, n);
+    placedX.push(n.bloomX);
+    placedY.push(n.bloomY);
   }
   const nodes = tree.nodes.map(n => positions.get(n.id));
+  const hasChildren = new Set();
   for (const n of nodes) {
+    if (n.parentId) hasChildren.add(n.parentId);
     for (const key of ['x', 'px', 'cx', 'bloomX']) n[key] = projectX(n[key]);
     for (const key of ['y', 'py', 'cy', 'bloomY']) n[key] = projectY(n[key]);
   }
@@ -355,8 +436,15 @@ export function layoutTree(tree) {
     tops.set(r, projectY(y));
     segment.set(r, segment.get(r) * yScale);
   }
-  const xs = nodes.flatMap(n => [n.x, n.px]),
-    offset = 500 - (Math.min(...xs, 418) + Math.max(...xs, 542)) / 2;
+  let xsMin = 418,
+    xsMax = 542;
+  for (const n of nodes) {
+    if (n.x < xsMin) xsMin = n.x;
+    if (n.px < xsMin) xsMin = n.px;
+    if (n.x > xsMax) xsMax = n.x;
+    if (n.px > xsMax) xsMax = n.px;
+  }
+  const offset = 500 - (xsMin + xsMax) / 2;
   for (const n of nodes) {
     n.x += offset;
     n.px += offset;
@@ -372,23 +460,30 @@ export function layoutTree(tree) {
     }))
   );
   const fruit = [],
-    woodClearance = (x, y) =>
-      Math.min(
-        ...nodes.flatMap(n =>
-          n.points.slice(1).map((b, i) => {
-            const a = n.points[i],
-              dx = b[0] - a[0],
-              dy = b[1] - a[1],
-              t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
-            return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) - n.width / 2;
-          })
-        )
-      );
+    woodClearance = (x, y) => {
+      let minD = Infinity;
+      for (let ni = 0; ni < nodes.length; ni++) {
+        const n = nodes[ni],
+          pts = n.points,
+          halfW = n.width / 2;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i],
+            b = pts[i + 1],
+            dx = b[0] - a[0],
+            dy = b[1] - a[1],
+            t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1),
+            d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) - halfW;
+          if (d < minD) minD = d;
+        }
+      }
+      return minD;
+    };
+  const nodeIndex = new Map(nodes.map((n, i) => [n.id, i]));
   for (const [index, c] of chapters(tree).entries()) {
     const tip = nodes
-        .filter(n => n.rootId === c.id && !nodes.some(x => x.parentId === n.id))
+        .filter(n => n.rootId === c.id && !hasChildren.has(n.id))
         .sort(
-          (a, b) => b.depth - a.depth || b.round - a.round || nodes.indexOf(b) - nodes.indexOf(a)
+          (a, b) => b.depth - a.depth || b.round - a.round || nodeIndex.get(b.id) - nodeIndex.get(a.id)
         )[0],
       stem = point(tip, 1);
     let best,
@@ -397,21 +492,30 @@ export function layoutTree(tree) {
     outer: for (const dy of [18, 26, 34, 42, 50, 58, 66, 74, 82, 90, 98])
       for (const dx of [0, 6, -6, 12, -12, 20, -20, 28, -28]) {
         const x = stem.x + dx,
-          y = stem.y + dy,
-          gap = Math.min(
-            ...nodes.map(n => Math.hypot(n.bloomX - x, n.bloomY - y)),
-            ...fruit.map(f => Math.hypot(f.x - x, f.y - y))
-          );
-        const clear =
-          fruit.every(f => Math.hypot(f.x - x, f.y - y) >= 2 * fruitPaintRadius) &&
-          nodes.every(n => {
-            const dx = x - n.bloomX,
-              dy = y - n.bloomY;
-            return dx <= flowerBounds.left - fruitPaintRadius ||
-              dx >= flowerBounds.right + fruitPaintRadius ||
-              dy <= flowerBounds.top - fruitPaintRadius ||
-              dy >= flowerBounds.bottom + fruitPaintRadius;
-          });
+          y = stem.y + dy;
+        let gap = Infinity,
+          clear = true;
+        for (let fi = 0; fi < fruit.length; fi++) {
+          const f = fruit[fi],
+            d = Math.hypot(f.x - x, f.y - y);
+          if (d < gap) gap = d;
+          if (d < 2 * fruitPaintRadius) clear = false;
+        }
+        for (let ni = 0; ni < nodes.length; ni++) {
+          const n = nodes[ni],
+            bdx = x - n.bloomX,
+            bdy = y - n.bloomY,
+            d = Math.hypot(bdx, bdy);
+          if (d < gap) gap = d;
+          if (
+            clear &&
+            bdx > flowerBounds.left - fruitPaintRadius &&
+            bdx < flowerBounds.right + fruitPaintRadius &&
+            bdy > flowerBounds.top - fruitPaintRadius &&
+            bdy < flowerBounds.bottom + fruitPaintRadius
+          )
+            clear = false;
+        }
         const clearance = woodClearance(x, y),
           score = Math.min(gap, clearance + 15);
         if ((clear && !bestClear) || (clear === bestClear && score > bestScore)) {
@@ -431,21 +535,33 @@ export function layoutTree(tree) {
       stemY: stem.y - best.y
     });
   }
+  const maxDepthByRound = new Map();
+  for (const n of nodes) {
+    const prev = maxDepthByRound.get(n.round) ?? 0;
+    if (n.roundDepth > prev) maxDepthByRound.set(n.round, n.roundDepth);
+  }
   const rounds = Array.from(tops, ([round, y]) => ({
     round,
     top: y,
     bottom: y + segment.get(round),
     height: segment.get(round),
-    duration:
-      1100 + 200 * Math.max(0, ...nodes.filter(n => n.round === round).map(n => n.roundDepth))
+    duration: 1100 + 200 * (maxDepthByRound.get(round) ?? 0)
   }));
-  const minX = Math.min(
-      0,
-      ...nodes.flatMap(n => [n.x - 36, n.px - 24]),
-      ...fruit.map(f => f.x - 14)
-    ),
-    maxX = Math.max(1000, ...nodes.map(n => n.x + 36), ...fruit.map(f => f.x + 14)),
-    minY = Math.min(0, top - 80, ...nodes.map(n => n.y - 40));
+  let minX = 0,
+    maxX = 1000,
+    minY = Math.min(0, top - 80),
+    maxY = 910;
+  for (const n of nodes) {
+    if (n.x - 36 < minX) minX = n.x - 36;
+    if (n.px - 24 < minX) minX = n.px - 24;
+    if (n.x + 36 > maxX) maxX = n.x + 36;
+    if (n.y - 40 < minY) minY = n.y - 40;
+  }
+  for (const f of fruit) {
+    if (f.x - 14 < minX) minX = f.x - 14;
+    if (f.x + 14 > maxX) maxX = f.x + 14;
+    if (f.y + 24 > maxY) maxY = f.y + 24;
+  }
   const layout = {
     nodes,
     edges,
@@ -459,11 +575,11 @@ export function layoutTree(tree) {
     minX,
     minY,
     width: maxX - minX,
-    height: Math.max(910, ...fruit.map(f => f.y + 24)) - minY,
+    height: maxY - minY,
     segment,
     counts
   };
-  layout.paintBounds = paintBounds(tree, layout);
+  layout.paintBounds = paintBounds(tree, layout, hasChildren);
   return layout;
 }
 // Centre the illustration while retaining the original minimum scale.
@@ -474,41 +590,47 @@ export function cameraFrame(tree, layout = layoutTree(tree)) {
     height = Math.max(saved ? 560 : 840, b.height / MAX_CANVAS_HEIGHT);
   return { x: b.x + (b.width - width) / 2, y: b.y + (b.height - height) / 2, width, height };
 }
-function paintBounds(tree, layout) {
-  const points = [],
-    add = list => points.push(...list),
-    stroke = (list, w0, w1, power) => add(taperedOutline(list, w0, w1, 1, power));
+function paintBounds(tree, layout, hasChildren = new Set(layout.nodes.map(n => n.parentId))) {
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  const addPt = (x, y) => {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    },
+    addList = list => {
+      for (let i = 0; i < list.length; i++) addPt(list[i][0], list[i][1]);
+    },
+    stroke = (list, w0, w1, power) => addList(taperedOutline(list, w0, w1, 1, power));
   const trunk = trunkGeometry(layout, tree.current_round, 1);
   stroke(trunk.points, trunk.baseWidth, trunk.tipWidth, trunkTaper);
   const bx = 480 + layout.offset,
     rootScale = trunkBaseWidth(tree.current_round) / 28;
-  add([
-    [bx - 62 * rootScale, 886],
-    [bx + 58 * rootScale, 886]
-  ]);
+  addPt(bx - 62 * rootScale, 886);
+  addPt(bx + 58 * rootScale, 886);
   for (const t of trunk.twigs) stroke(t.points, t.width, t.tipWidth);
   for (const n of layout.nodes) {
-    stroke(n.points, n.width, !layout.nodes.some(c => c.parentId === n.id) ? 1 : n.width * 0.5);
-    add([
-      [n.bloomX + flowerBounds.left, n.bloomY + flowerBounds.top],
-      [n.bloomX + flowerBounds.right, n.bloomY + flowerBounds.bottom]
-    ]);
-    for (const t of branchTwigs(n, !layout.nodes.some(c => c.parentId === n.id)))
-      stroke(t.points, t.width, t.tipWidth);
+    const terminal = !hasChildren.has(n.id);
+    stroke(n.points, n.width, terminal ? 1 : n.width * 0.5);
+    addPt(n.bloomX + flowerBounds.left, n.bloomY + flowerBounds.top);
+    addPt(n.bloomX + flowerBounds.right, n.bloomY + flowerBounds.bottom);
+    for (const t of branchTwigs(n, terminal)) stroke(t.points, t.width, t.tipWidth);
   }
-  for (const f of layout.fruit)
-    add([
-      [f.x - fruitPaintRadius, f.y - fruitPaintRadius],
-      [f.x + fruitPaintRadius, f.y + fruitPaintRadius],
-      [f.x + f.stemX, f.y + f.stemY]
-    ]);
-  const x = Math.min(...points.map(p => p[0])) - 2,
-    y = Math.min(...points.map(p => p[1])) - 2;
+  for (const f of layout.fruit) {
+    addPt(f.x - fruitPaintRadius, f.y - fruitPaintRadius);
+    addPt(f.x + fruitPaintRadius, f.y + fruitPaintRadius);
+    addPt(f.x + f.stemX, f.y + f.stemY);
+  }
+  const x = minX - 2,
+    y = minY - 2;
   return {
     x,
     y,
-    width: Math.max(...points.map(p => p[0])) + 2 - x,
-    height: Math.max(...points.map(p => p[1])) + 2 - y
+    width: maxX + 2 - x,
+    height: maxY + 2 - y
   };
 }
 export function trunkGeometry(layout, round, maturity = 0, visibleTop = layout.top) {
@@ -517,21 +639,35 @@ export function trunkGeometry(layout, round, maturity = 0, visibleTop = layout.t
   const top = visibleTop + (apex - visibleTop) * g,
     baseWidth = trunkBaseWidth(round),
     tipWidth = 0.85 - 0.3 * g;
-  // Keep every real root attached to its original centerline. Only the leader
-  // above those attachments bends while the final shoot grows out.
-  const bendStart = Math.min(
-    layout.top + 54,
-    ...layout.nodes.filter(n => !n.parentId).map(n => n.py - 14)
-  );
+  // Cache immutable per-layout trunk metadata (seed, sorted roots, bendStart) across frames.
+  let meta = layout._trunkMeta;
+  if (!meta) {
+    let bendStart = layout.top + 54;
+    const roots = [];
+    for (const n of layout.nodes) {
+      if (!n.parentId) {
+        roots.push(n.py);
+        if (n.py - 14 < bendStart) bendStart = n.py - 14;
+      }
+    }
+    roots.sort((a, b) => b - a);
+    meta = {
+      bendStart,
+      stops: [...roots, layout.top + 40],
+      s: seed(JSON.stringify([layout.treeSeed, layout.nodes.map(n => n.id)]))
+    };
+    layout._trunkMeta = meta;
+  }
+  const { bendStart, stops, s } = meta;
   const center = y => {
     const t = clamp((bendStart - y) / (bendStart - apex), 0, 1);
     return layout.tx(y) + g * (Math.sin(t * Math.PI) * 8 - t * 6);
   };
-  const points = Array.from({ length: 33 }, (_, k) => {
+  const points = new Array(33);
+  for (let k = 0; k < 33; k++) {
     const y = 885 - ((885 - top) * k) / 32;
-    return [center(y) + (J(k + 900) - 0.5) * 2.5, y];
-  });
-  const s = seed(JSON.stringify([layout.treeSeed, layout.nodes.map(n => n.id)]));
+    points[k] = [center(y) + (J(k + 900) - 0.5) * 2.5, y];
+  }
   const twigs = [-1, 1].map((side, k) => {
     const y = top + (k === 0 ? 32 : 19),
       x = center(y),
@@ -541,8 +677,6 @@ export function trunkGeometry(layout, round, maturity = 0, visibleTop = layout.t
   });
   // Decorative shoots on bare stretches of the leader, so a lone late topic
   // does not stand on an empty pole. They carry no question.
-  const roots = layout.nodes.filter(n => !n.parentId).map(n => n.py).sort((a, b) => b - a),
-    stops = [...roots, layout.top + 40];
   let side = J(s + 5) < 0.5 ? 1 : -1;
   for (let i = 0; i < stops.length - 1; i++) {
     const gap = stops[i] - stops[i + 1];
@@ -627,6 +761,20 @@ function growingLayout(from, to, progress) {
     tx: y => mix(from.tx(y), to.tx(y))
   };
 }
+function layoutFingerprint(tree) {
+  let out = `${tree.session_id}|${tree.current_round}|${tree.status === 'complete' ? 1 : 0}`;
+  for (const n of tree.nodes) {
+    out += `;${n.id}:${n.round}:${n.depends_on.join(',')}`;
+    if (n.chapter_id) out += `:${n.chapter_id}`;
+    if (n.rephrases) out += `~${n.rephrases}`;
+  }
+  return out;
+}
+function rootsD(offset, visibleRound) {
+  const bx = 480 + offset,
+    rootScale = trunkBaseWidth(visibleRound) / 28;
+  return `M${bx - 62 * rootScale} 886 Q${bx - 24 * rootScale} 883 ${bx - 9 * rootScale} 859 L${bx - 4 * rootScale} 875 Q${bx - 26 * rootScale} 885 ${bx - 62 * rootScale} 886Z M${bx + 58 * rootScale} 886 Q${bx + 22 * rootScale} 884 ${bx + 9 * rootScale} 863 L${bx + 5 * rootScale} 877 Q${bx + 24 * rootScale} 885 ${bx + 58 * rootScale} 886Z`;
+}
 const NS = 'http://www.w3.org/2000/svg',
   colors = ['#7fa392', '#c9a36a', '#8ea1b8', '#a7a886', '#c29a8c', '#86a4a4'],
   names = { pending: '待回答', answered: '已答', needs_review: '待复核', deferred: '待定', unclear: '没看懂' },
@@ -643,8 +791,10 @@ function svg(tag, attrs = {}, text) {
   if (text !== undefined) n.textContent = text;
   return n;
 }
+// Group-level watercolor filter: runs once for all washes instead of N times per frame.
+// 2 octaves match the 8px Gaussian low-pass cutoff with identical visual softness and lower cost.
 const defs = `<defs>
-<filter id="wash" x="-50%" y="-80%" width="200%" height="260%"><feTurbulence type="fractalNoise" baseFrequency=".025" numOctaves="3" seed="7"/><feDisplacementMap in="SourceGraphic" scale="18"/><feGaussianBlur stdDeviation="8"/></filter>
+<filter id="wash" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".025" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="18"/><feGaussianBlur stdDeviation="8"/></filter>
 <filter id="ink" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence baseFrequency=".6" numOctaves="1" seed="2"/><feDisplacementMap in="SourceGraphic" scale="1.3"/></filter>
 <filter id="dry"><feTurbulence type="fractalNoise" baseFrequency=".7 .35" numOctaves="2" seed="5"/><feColorMatrix values="0 0 0 0 .95 0 0 0 0 .92 0 0 0 0 .86 0 0 0 -2 1.25"/><feComposite in2="SourceGraphic" operator="in"/></filter>
 <g id="tree-bud"><path d="M0 -6.2 C3.4 -2.6 3.6 1.8 0 3.6 C-3.6 1.8 -3.4 -2.6 0 -6.2Z" fill="#2f2c26"/><path d="M0 3.4 L0 6" stroke="#2f2c26" stroke-width="1"/></g>
@@ -661,10 +811,18 @@ const defs = `<defs>
 <g id="tree-unclear"><circle r="6" fill="#f7e3d2" stroke="#78452b" stroke-width="1"/>
 <path d="M-2 -1.75c0 -2.15 4 -2.3 4 -.25C2 -.5 0 -.4 0 .8" fill="none" stroke="#78452b" stroke-width="1.45" stroke-linecap="round"/>
 <circle cy="3" r=".8" fill="#78452b"/></g></defs>`;
-export function createDecisionTree(container, { onNode = () => {}, onFruit = () => {} } = {}) {
+export function createDecisionTree(
+  container,
+  { onNode = () => {}, onFruit = () => {}, onCameraChange = () => {} } = {}
+) {
   const canvas = container.querySelector('#tree-canvas');
   canvas.innerHTML = defs;
-  const washes = svg('g', { 'aria-hidden': 'true', 'pointer-events': 'none' }),
+  const washes = svg('g', {
+      class: 'tree-washes',
+      filter: 'url(#wash)',
+      'aria-hidden': 'true',
+      'pointer-events': 'none'
+    }),
     wood = svg('g', {
       class: 'tree-wood',
       fill: '#2f2c26',
@@ -682,7 +840,21 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
     tips = svg('g'),
     fruits = svg('g');
   canvas.append(washes, wood, texture, tips, fruits);
-  const branches = new Map(),
+
+  // Persistent SVG layers avoid per-frame DOM teardown and allow O(1) idle/waiting frames.
+  const trunkPath = svg('path', { class: 'tree-trunk' }),
+    trunkTexPath = svg('path'),
+    rootsPath = svg('path', { class: 'tree-roots' }),
+    trunkTwigsLayer = svg('g'),
+    branchesLayer = svg('g'),
+    branchTwigsLayer = svg('g'),
+    branchTexLayer = svg('g');
+  wood.append(trunkPath, trunkTwigsLayer, rootsPath, branchesLayer, branchTwigsLayer);
+  texture.append(trunkTexPath, branchTexLayer);
+
+  const branchPool = new Map(),
+    washPool = new Map(),
+    trunkTwigPaths = [],
     views = new Map(),
     fruitViews = new Map(),
     reduced = matchMedia('(prefers-reduced-motion: reduce)'),
@@ -690,14 +862,29 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
     replayButton = container.querySelector('[data-tree-replay]');
   let tree,
     layout,
+    lastLayoutKey = '',
     previousLayout,
-    roundLayouts = new Map(),
+    roundLayouts = null,
+    settledCache = null,
     options = {},
     newRound = 0,
     growingAt = 0,
     frame = 0,
     zoom = 1,
-    lastDraw = 0,
+    panX = 0,
+    panY = 0,
+    camFrame = 0,
+    targetZoom = 1,
+    targetPanX = 0,
+    targetPanY = 0,
+    velPanX = 0,
+    velPanY = 0,
+    panActive = false,
+    lastStaticKey = '',
+    lastTrunkKey = '',
+    lastRootsD = '',
+    lastTrunkD = '',
+    lastTrunkTip = '',
     completionFrom = 0,
     completionTarget = 0,
     completionAt = 0,
@@ -709,6 +896,39 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
     reduced.matches
       ? completionTarget
       : completionFrom + (completionTarget - completionFrom) * ease((now - completionAt) / 1400);
+  function ensureRoundLayouts() {
+    if (roundLayouts || !layout || !tree) return;
+    roundLayouts = new Map(
+      layout.rounds.map(({ round }) => [
+        round,
+        round === tree.current_round
+          ? layout
+          : layoutTree({
+              ...tree,
+              current_round: round,
+              nodes: tree.nodes.filter(n => n.round <= round)
+            })
+      ])
+    );
+  }
+  function buildSettledCache(curLayout) {
+    const hasChildren = new Set();
+    for (const n of curLayout.nodes) if (n.parentId) hasChildren.add(n.parentId);
+    const byId = new Map();
+    for (const n of curLayout.nodes) {
+      const terminal = !hasChildren.has(n.id),
+        twigs = branchTwigs(n, terminal);
+      byId.set(n.id, {
+        node: n,
+        terminal,
+        branchD: taper(n.points, n.width, terminal ? 1 : n.width * 0.5, 1),
+        twigs,
+        twigFullD: twigs.map(tw => taper(tw.points, tw.width, tw.tipWidth, 1)),
+        washD: washCloudPath(n)
+      });
+    }
+    return { layout: curLayout, hasChildren, byId };
+  }
   function hideTip() {
     if (tooltip) tooltip.hidden = true;
   }
@@ -744,12 +964,12 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
     tooltip.style.top =
       Math.max(8, Math.min(innerHeight - tooltip.offsetHeight - 8, box.top - 10)) + 'px';
   }
-
   function showTip(id, event) {
     const n = tree.nodes.find(n => n.id === id);
     if (!n || !tooltip) return;
     tooltip.replaceChildren();
-    const root = tree.nodes.find(r => r.id === layout.nodes.find(p => p.id === id).rootId);
+    const rootId = settledCache?.byId.get(id)?.node.rootId ?? layout.nodes.find(p => p.id === id).rootId;
+    const root = tree.nodes.find(r => r.id === rootId);
     for (const [cls, text] of [
       ['k', `第 ${n.round} 轮 · ${root.question}${n.status === 'needs_review' ? ' · 需复核' : ''}`],
       ['', n.question],
@@ -766,40 +986,423 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
     tooltip.style.top =
       Math.max(8, Math.min(innerHeight - tooltip.offsetHeight - 8, box.top - 10)) + 'px';
   }
+  function stopCameraMotion() {
+    if (camFrame) {
+      cancelAnimationFrame(camFrame);
+      camFrame = 0;
+    }
+    targetZoom = zoom;
+    targetPanX = panX;
+    targetPanY = panY;
+    velPanX = 0;
+    velPanY = 0;
+  }
+  function clampPan(bounds, z, px, py) {
+    const maxX = Math.max(0, (bounds.width * (1 - 1 / z)) / 2 + bounds.width * 0.25),
+      maxY = Math.max(0, (bounds.height * (1 - 1 / z)) / 2 + bounds.height * 0.25);
+    return [clamp(px, -maxX, maxX), clamp(py, -maxY, maxY)];
+  }
   function fit() {
     if (!layout) return;
     const bounds = cameraFrame(tree, layout),
       w = bounds.width / zoom,
       h = bounds.height / zoom;
+    [panX, panY] = zoom <= 1.001 && !panActive ? [0, 0] : clampPan(bounds, zoom, panX, panY);
     canvas.setAttribute(
       'viewBox',
-      `${bounds.x + (bounds.width - w) / 2} ${bounds.y + (bounds.height - h) / 2} ${w} ${h}`
+      `${bounds.x + (bounds.width - w) / 2 + panX} ${bounds.y + (bounds.height - h) / 2 + panY} ${w} ${h}`
     );
     canvas.dataset.scale = String(zoom);
   }
+  function stepCamera() {
+    camFrame = 0;
+    if (!layout) return;
+    const bounds = cameraFrame(tree, layout);
+    if (Math.abs(velPanX) > 0.08 || Math.abs(velPanY) > 0.08) {
+      targetPanX += velPanX;
+      targetPanY += velPanY;
+      velPanX *= 0.86;
+      velPanY *= 0.86;
+      [targetPanX, targetPanY] = clampPan(bounds, targetZoom, targetPanX, targetPanY);
+    } else {
+      velPanX = velPanY = 0;
+    }
+    const alpha = reduced.matches ? 1 : 0.26;
+    zoom += (targetZoom - zoom) * alpha;
+    panX += (targetPanX - panX) * alpha;
+    panY += (targetPanY - panY) * alpha;
+    const done =
+      Math.abs(targetZoom - zoom) < 0.001 &&
+      Math.abs(targetPanX - panX) < 0.15 &&
+      Math.abs(targetPanY - panY) < 0.15 &&
+      velPanX === 0 &&
+      velPanY === 0;
+    if (done) {
+      zoom = targetZoom;
+      panX = targetPanX;
+      panY = targetPanY;
+    }
+    fit();
+    onCameraChange();
+    if (!done && !reduced.matches) camFrame = requestAnimationFrame(stepCamera);
+  }
+  function kickCamera() {
+    if (reduced.matches) {
+      stepCamera();
+      return;
+    }
+    if (!camFrame) camFrame = requestAnimationFrame(stepCamera);
+  }
   container.querySelectorAll('[data-tree-zoom]').forEach(b =>
     b.addEventListener('click', () => {
+      stopCameraMotion();
       const m = b.dataset.treeZoom;
-      zoom = m === 'fit' ? 1 : clamp(zoom * (m === 'in' ? 1.3 : 1 / 1.3), 0.7, 4);
+      if (m === 'fit') {
+        zoom = targetZoom = 1;
+        panX = targetPanX = 0;
+        panY = targetPanY = 0;
+      } else {
+        zoom = targetZoom = clamp(zoom * (m === 'in' ? 1.3 : 1 / 1.3), 0.7, 4);
+      }
       fit();
+      onCameraChange();
     })
   );
   replayButton?.addEventListener('click', () => {
     if (reduced.matches) return;
+    ensureRoundLayouts();
+    stopCameraMotion();
     replayStarted = performance.now();
-    zoom = 1;
+    zoom = targetZoom = 1;
+    panX = targetPanX = 0;
+    panY = targetPanY = 0;
+    lastStaticKey = '';
     hideTip();
     fit();
     kick();
   });
+
+  // Smooth wheel zoom (anchored at pointer) and drag-to-pan with inertia on real browsers.
+  const viewport = container.querySelector?.('.tree-viewport');
+  if (viewport && typeof canvas.getBoundingClientRect === 'function') {
+    viewport.addEventListener(
+      'wheel',
+      event => {
+        if (!layout || event.ctrlKey === false && Math.abs(event.deltaY) < 1) return;
+        event.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const bounds = cameraFrame(tree, layout),
+          prevZoom = targetZoom,
+          factor = Math.exp(-event.deltaY * 0.0018),
+          nextZoom = clamp(prevZoom * factor, 0.7, 4);
+        if (Math.abs(nextZoom - prevZoom) < 1e-4) return;
+        const nx = (event.clientX - rect.left) / rect.width - 0.5,
+          ny = (event.clientY - rect.top) / rect.height - 0.5,
+          oldW = bounds.width / prevZoom,
+          oldH = bounds.height / prevZoom,
+          newW = bounds.width / nextZoom,
+          newH = bounds.height / nextZoom;
+        targetZoom = nextZoom;
+        if (nextZoom <= 1.001) {
+          targetPanX = 0;
+          targetPanY = 0;
+        } else {
+          [targetPanX, targetPanY] = clampPan(
+            bounds,
+            nextZoom,
+            targetPanX + nx * (oldW - newW),
+            targetPanY + ny * (oldH - newH)
+          );
+        }
+        velPanX = velPanY = 0;
+        kickCamera();
+      },
+      { passive: false }
+    );
+    let drag = null;
+    viewport.addEventListener('pointerdown', event => {
+      if (!layout || event.button !== 0 || zoom <= 1.01) return;
+      if (event.target?.closest?.('.tree-node, .tree-fruit, .tree-controls')) return;
+      stopCameraMotion();
+      drag = {
+        id: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        lastT: performance.now(),
+        moved: false
+      };
+    });
+    viewport.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.id || !layout) return;
+      const dxPx = event.clientX - drag.lastX,
+        dyPx = event.clientY - drag.lastY;
+      if (!drag.moved) {
+        if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
+        drag.moved = true;
+        panActive = true;
+        viewport.classList.add('is-panning');
+        viewport.setPointerCapture?.(event.pointerId);
+      }
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const bounds = cameraFrame(tree, layout),
+        scaleX = bounds.width / zoom / rect.width,
+        scaleY = bounds.height / zoom / rect.height,
+        sx = -dxPx * scaleX,
+        sy = -dyPx * scaleY,
+        now = performance.now(),
+        dt = Math.max(8, now - drag.lastT);
+      [panX, panY] = clampPan(bounds, zoom, panX + sx, panY + sy);
+      targetPanX = panX;
+      targetPanY = panY;
+      velPanX = (sx / dt) * 16;
+      velPanY = (sy / dt) * 16;
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
+      drag.lastT = now;
+      fit();
+      onCameraChange();
+    });
+    const endDrag = event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const wasMoved = drag.moved;
+      drag = null;
+      panActive = false;
+      viewport.classList.remove('is-panning');
+      if (wasMoved && !reduced.matches && (Math.abs(velPanX) > 0.3 || Math.abs(velPanY) > 0.3)) {
+        kickCamera();
+      } else {
+        velPanX = velPanY = 0;
+      }
+    };
+    viewport.addEventListener('pointerup', endDrag);
+    viewport.addEventListener('pointercancel', endDrag);
+  }
+
+  function syncTrunk(trunk) {
+    const d = taper(trunk.points, trunk.baseWidth, trunk.tipWidth, 1, trunkTaper),
+      tipStr = trunk.tipWidth.toFixed(3);
+    if (d !== lastTrunkD) {
+      trunkPath.setAttribute('d', d);
+      trunkTexPath.setAttribute('d', d);
+      lastTrunkD = d;
+    }
+    if (tipStr !== lastTrunkTip) {
+      trunkPath.setAttribute('data-tip-width', tipStr);
+      lastTrunkTip = tipStr;
+    }
+    let activeCount = 0;
+    for (let i = 0; i < trunk.twigs.length; i++) {
+      const twig = trunk.twigs[i];
+      if (twig.progress <= 0) continue;
+      let path = trunkTwigPaths[activeCount];
+      if (!path) {
+        path = svg('path', { class: 'tree-completion-twig' });
+        trunkTwigPaths.push(path);
+        trunkTwigsLayer.append(path);
+      }
+      const td = taper(twig.points, twig.width, twig.tipWidth, twig.progress);
+      if (path._d !== td) {
+        path.setAttribute('d', td);
+        path._d = td;
+      }
+      activeCount++;
+    }
+    while (trunkTwigPaths.length > activeCount) {
+      trunkTwigPaths.pop().remove();
+    }
+  }
+
+  function syncBranchesAndWashes(drawing, nodeProgress, useSettled, visibleRound) {
+    const rd = rootsD(drawing.offset, visibleRound);
+    if (rd !== lastRootsD) {
+      rootsPath.setAttribute('d', rd);
+      lastRootsD = rd;
+    }
+    const activeIds = new Set();
+    const hasChildren = useSettled
+      ? settledCache.hasChildren
+      : new Set(drawing.nodes.map(n => n.parentId));
+
+    for (const n of drawing.nodes) {
+      activeIds.add(n.id);
+      const p = nodeProgress(n),
+        cached = useSettled ? settledCache.byId.get(n.id) : null;
+
+      // 1. Watercolor wash
+      let wash = washPool.get(n.id);
+      if (p > 0) {
+        if (!wash) {
+          wash = {
+            path: svg('path', {
+              class: 'tree-wash',
+              'data-node-id': n.id,
+              fill: colors[(n.round - 1) % colors.length]
+            }),
+            attached: false,
+            lastD: '',
+            lastOp: ''
+          };
+          washPool.set(n.id, wash);
+        }
+        if (!wash.attached) {
+          washes.append(wash.path);
+          wash.attached = true;
+        }
+        const wd = cached ? cached.washD : washCloudPath(n);
+        if (wd !== wash.lastD) {
+          wash.path.setAttribute('d', wd);
+          wash.lastD = wd;
+        }
+        const op = String(0.24 * p);
+        if (op !== wash.lastOp) {
+          wash.path.setAttribute('opacity', op);
+          wash.lastOp = op;
+        }
+      } else if (wash?.attached) {
+        wash.path.remove();
+        wash.attached = false;
+      }
+
+      // 2. Branch, dry-brush texture, and progressive side twigs
+      let entry = branchPool.get(n.id);
+      if (!entry) {
+        entry = {
+          branch: svg('path', {
+            class: 'tree-branch',
+            'data-round': n.round,
+            'data-to': n.id,
+            'data-from': n.parentId ?? ''
+          }),
+          tex: null,
+          twigs: [],
+          attached: false,
+          texAttached: false,
+          lastD: '',
+          lastTwigDs: []
+        };
+        branchPool.set(n.id, entry);
+      }
+      const terminal = cached ? cached.terminal : !hasChildren.has(n.id),
+        d = cached && p >= 1 ? cached.branchD : taper(n.points, n.width, terminal ? 1 : n.width * 0.5, p);
+      if (d !== entry.lastD) {
+        entry.branch.setAttribute('d', d);
+        entry.lastD = d;
+      }
+      if (!entry.attached) {
+        branchesLayer.append(entry.branch);
+        entry.attached = true;
+      }
+      if (n.width > 3) {
+        if (!entry.tex) entry.tex = svg('path');
+        if (entry.tex._d !== d) {
+          entry.tex.setAttribute('d', d);
+          entry.tex._d = d;
+        }
+        if (!entry.texAttached) {
+          branchTexLayer.append(entry.tex);
+          entry.texAttached = true;
+        }
+      } else if (entry.texAttached) {
+        entry.tex.remove();
+        entry.texAttached = false;
+      }
+
+      // Progressive side-twig growth: side shoot unfurls from 0.68->1.0, tip shoot from 0.86->1.0.
+      const twigs = cached ? cached.twigs : p > 0.68 ? branchTwigs(n, terminal) : [];
+      let visibleTwigs = 0;
+      if (p > 0.68) {
+        for (let ti = 0; ti < twigs.length; ti++) {
+          const tp = p >= 1 ? 1 : ti === 0 ? ease((p - 0.68) / 0.32) : ease((p - 0.86) / 0.14);
+          if (tp <= 0) continue;
+          let tPath = entry.twigs[visibleTwigs];
+          if (!tPath) {
+            tPath = svg('path');
+            entry.twigs.push(tPath);
+            branchTwigsLayer.append(tPath);
+          }
+          const td =
+            cached && tp >= 1
+              ? cached.twigFullD[ti]
+              : taper(twigs[ti].points, twigs[ti].width, twigs[ti].tipWidth, tp);
+          if (entry.lastTwigDs[visibleTwigs] !== td) {
+            tPath.setAttribute('d', td);
+            entry.lastTwigDs[visibleTwigs] = td;
+          }
+          visibleTwigs++;
+        }
+      }
+      while (entry.twigs.length > visibleTwigs) {
+        entry.twigs.pop().remove();
+        entry.lastTwigDs.pop();
+      }
+
+      // 3. Question bud/flower/leaf anchor
+      const view = views.get(n.id);
+      if (view) {
+        const tf = `translate(${n.bloomX} ${n.bloomY})`;
+        if (view._tf !== tf) {
+          view.setAttribute('transform', tf);
+          view._tf = tf;
+        }
+        const visible = p >= 0.95 || options.drafts?.has(n.id);
+        if (
+          visible &&
+          view.dataset.visible !== 'true' &&
+          view.dataset.status === 'answered' &&
+          !reduced.matches
+        ) {
+          view.querySelector('use').animate(
+            [
+              { opacity: 0, transform: 'scale(.12) rotate(-8deg)' },
+              { opacity: 1, transform: 'scale(1.12) rotate(2deg)', offset: 0.68 },
+              { opacity: 1, transform: 'scale(.97) rotate(-.5deg)', offset: 0.86 },
+              { opacity: 1, transform: 'scale(1) rotate(0deg)' }
+            ],
+            { duration: 520, easing: 'cubic-bezier(.22,1,.36,1)' }
+          );
+        }
+        const visStr = String(Boolean(visible));
+        if (view.dataset.visible !== visStr) {
+          view.dataset.visible = visStr;
+          view.style.opacity = visible ? '1' : '0';
+          view.style.pointerEvents = visible ? 'auto' : 'none';
+          view.setAttribute('tabindex', visible ? '0' : '-1');
+          view.setAttribute('aria-hidden', String(!visible));
+        }
+      }
+    }
+
+    // Prune any branches/washes not present in current visible drawing (e.g., replay early rounds).
+    for (const [id, entry] of branchPool) {
+      if (activeIds.has(id)) continue;
+      if (entry.attached) {
+        entry.branch.remove();
+        entry.attached = false;
+      }
+      if (entry.texAttached) {
+        entry.tex.remove();
+        entry.texAttached = false;
+      }
+      while (entry.twigs.length) {
+        entry.twigs.pop().remove();
+        entry.lastTwigDs.pop();
+      }
+    }
+    for (const [id, wash] of washPool) {
+      if (!activeIds.has(id) && wash.attached) {
+        wash.path.remove();
+        wash.attached = false;
+      }
+    }
+  }
+
   function draw(now) {
     frame = 0;
     if (!layout) return;
-    if (!reduced.matches && now - lastDraw < 70) {
-      frame = requestAnimationFrame(draw);
-      return;
-    }
-    lastDraw = now;
     const replay =
         replayStarted !== null && !reduced.matches
           ? replayFrame(layout, now - replayStarted)
@@ -807,21 +1410,23 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
       visibleRound = replay?.round ?? tree.current_round,
       local = replay?.local ?? now - growingAt,
       progress = reduced.matches ? 1 : ease(local / 550);
+    if (replay) ensureRoundLayouts();
     const target = replay ? (roundLayouts.get(visibleRound) ?? layout) : layout;
-    const drawing = growingLayout(
-      replay ? roundLayouts.get(visibleRound - 1) : previousLayout,
-      target,
-      progress
-    );
-    if (replay)
-      for (const view of views.values())
-        if (Number(view.dataset.round) > visibleRound) {
+    const fromLayout = replay ? roundLayouts.get(visibleRound - 1) : previousLayout;
+    const isInterpolating = Boolean(fromLayout && progress < 1);
+    const drawing = isInterpolating ? growingLayout(fromLayout, target, progress) : target;
+
+    if (replay) {
+      for (const view of views.values()) {
+        if (Number(view.dataset.round) > visibleRound && view.dataset.visible !== 'false') {
           view.style.opacity = '0';
           view.style.pointerEvents = 'none';
           view.dataset.visible = 'false';
           view.setAttribute('tabindex', '-1');
           view.setAttribute('aria-hidden', 'true');
         }
+      }
+    }
     const nodeProgress = n =>
       reduced.matches
         ? 1
@@ -849,132 +1454,65 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
         now - fruitingAt < 1000 + layout.fruit.length * 60,
       active = Boolean(replay?.playing || roundActive || finishing || fruitActive),
       waiting = options.waiting && !completionTarget && !reduced.matches && !replay?.playing;
-    wood.replaceChildren();
-    texture.replaceChildren();
-    washes.replaceChildren();
-    for (const n of drawing.nodes) {
-      const g = nodeProgress(n);
-      if (g <= 0) continue;
-      const rx = 26 + J(n.seed + 101) * 14,
-        ry = 18 + J(n.seed + 102) * 12,
-        cx = n.bloomX + n.side * 4,
-        cy = n.bloomY + 2;
-      const cloud = Array.from({ length: 8 }, (_, k) => {
-        const a = (k * Math.PI) / 4,
-          scale = 0.72 + J(n.seed + 110 + k) * 0.42;
-        return [cx + Math.cos(a) * rx * scale, cy + Math.sin(a) * ry * scale];
-      });
-      const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const d =
-        'M' +
-        mid(cloud[7], cloud[0]).join(' ') +
-        cloud
-          .map((p, k) => 'Q' + p.join(' ') + ' ' + mid(p, cloud[(k + 1) % 8]).join(' '))
-          .join('') +
-        'Z';
-      washes.append(
-        svg('path', {
-          class: 'tree-wash',
-          'data-node-id': n.id,
-          d,
-          fill: colors[(n.round - 1) % colors.length],
-          opacity: 0.24 * g,
-          filter: 'url(#wash)'
-        })
-      );
+
+    const useSettled = !isInterpolating && drawing === layout;
+    const staticKey =
+      !roundActive && !replay?.playing && useSettled
+        ? `${lastLayoutKey}|r${visibleRound}|d${options.drafts?.size ?? 0}`
+        : '';
+
+    // Fast path: during idle waiting or settled state, branches/washes/nodes are untouched.
+    if (!staticKey || staticKey !== lastStaticKey) {
+      syncBranchesAndWashes(drawing, nodeProgress, useSettled, visibleRound);
+      lastStaticKey = staticKey;
     }
-    const extension = waiting ? 7 + 10 * (0.5 + 0.5 * Math.sin(now / 850)) : 0,
+
+    // Organic dual-harmonic waiting breath at full 60/120fps — only mutates the trunk apex.
+    const extension = waiting
+        ? 7 + 10 * (0.5 + 0.4 * Math.sin(now / 850) + 0.1 * Math.sin(now / 1370))
+        : 0,
       trunkTop =
         replay || roundActive
           ? drawing.top +
-            ((replay ? roundLayouts.get(visibleRound - 1) : previousLayout)
-              ? 0
-              : (1 - progress) * (target.segment.get(visibleRound) || 0))
+            (fromLayout ? 0 : (1 - progress) * (target.segment.get(visibleRound) || 0))
           : completionTarget
             ? completionStartTop
             : layout.top - extension;
-    const trunk = trunkGeometry(
-        drawing,
-        replay ? visibleRound : tree.current_round,
-        maturity,
-        trunkTop
-      ),
-      d = taper(trunk.points, trunk.baseWidth, trunk.tipWidth, 1, trunkTaper);
-    lastTrunkTop = trunk.top;
-    wood.append(
-      svg('path', { class: 'tree-trunk', 'data-tip-width': trunk.tipWidth.toFixed(3), d })
-    );
-    texture.append(svg('path', { d }));
-    for (const twig of trunk.twigs)
-      if (twig.progress > 0)
-        wood.append(
-          svg('path', {
-            class: 'tree-completion-twig',
-            d: taper(twig.points, twig.width, twig.tipWidth, twig.progress)
-          })
-        );
-    const bx = 480 + drawing.offset,
-      rootScale = trunkBaseWidth(visibleRound) / 28;
-    wood.append(
-      svg('path', {
-        d: `M${bx - 62 * rootScale} 886 Q${bx - 24 * rootScale} 883 ${bx - 9 * rootScale} 859 L${bx - 4 * rootScale} 875 Q${bx - 26 * rootScale} 885 ${bx - 62 * rootScale} 886Z M${bx + 58 * rootScale} 886 Q${bx + 22 * rootScale} 884 ${bx + 9 * rootScale} 863 L${bx + 5 * rootScale} 877 Q${bx + 24 * rootScale} 885 ${bx + 58 * rootScale} 886Z`
-      })
-    );
-    for (const n of drawing.nodes) {
-      const p = nodeProgress(n);
-      let branch = branches.get(n.id);
-      if (!branch) {
-        branch = svg('path', {
-          class: 'tree-branch',
-          'data-round': n.round,
-          'data-to': n.id,
-          'data-from': n.parentId ?? ''
-        });
-        branches.set(n.id, branch);
-      }
-      const terminal = !drawing.nodes.some(c => c.parentId === n.id),
-        d = taper(n.points, n.width, terminal ? 1 : n.width * 0.5, p);
-      branch.setAttribute('d', d);
-      wood.append(branch);
-      if (n.width > 3) texture.append(svg('path', { d }));
-      if (p > 0.9)
-        for (const twig of branchTwigs(n, terminal))
-          wood.append(svg('path', { d: taper(twig.points, twig.width, twig.tipWidth) }));
-      const view = views.get(n.id);
-      if (view) {
-        view.setAttribute('transform', `translate(${n.bloomX} ${n.bloomY})`);
-        const visible = p >= 0.95 || options.drafts?.has(n.id);
-        if (
-          visible &&
-          view.dataset.visible !== 'true' &&
-          view.dataset.status === 'answered' &&
-          !reduced.matches
-        )
-          view.querySelector('use').animate(
-            [
-              { opacity: 0, transform: 'scale(.1)' },
-              { opacity: 1, transform: 'scale(1)' }
-            ],
-            { duration: 450, easing: 'cubic-bezier(.2,.8,.3,1)' }
-          );
-        view.dataset.visible = String(Boolean(visible));
-        view.style.opacity = visible ? '1' : '0';
-        view.style.pointerEvents = visible ? 'auto' : 'none';
-        view.setAttribute('tabindex', visible ? '0' : '-1');
-        view.setAttribute('aria-hidden', String(!visible));
-      }
+    const trunkRound = replay ? visibleRound : tree.current_round;
+    const trunkKey = useSettled
+      ? `${lastLayoutKey}|${trunkRound}|${maturity.toFixed(5)}|${trunkTop.toFixed(4)}`
+      : '';
+    if (!trunkKey || trunkKey !== lastTrunkKey) {
+      const trunk = trunkGeometry(drawing, trunkRound, maturity, trunkTop);
+      lastTrunkTop = trunk.top;
+      syncTrunk(trunk);
+      lastTrunkKey = trunkKey;
     }
+
     for (const [_, group] of fruitViews) {
       const index = Number(group.dataset.index),
-        p = reduced.matches
+        rawP = reduced.matches
           ? 1
-          : ease(((replay?.fruitElapsed ?? now - fruitingAt) - index * 60) / 1000);
-      group.style.visibility = p > 0 ? 'visible' : 'hidden';
-      group.style.opacity = String(p);
-      group.style.pointerEvents = p > 0.9 ? 'auto' : 'none';
-      group.setAttribute('tabindex', p > 0.9 ? '0' : '-1');
-      group.setAttribute('aria-hidden', String(p <= 0));
-      group.querySelector('.fruit-growth').setAttribute('transform', `scale(${p})`);
+          : clamp(((replay?.fruitElapsed ?? now - fruitingAt) - index * 60) / 1000, 0, 1),
+        opacityP = reduced.matches ? 1 : ease(rawP),
+        scaleP = reduced.matches ? 1 : rawP <= 0 ? 0 : rawP >= 1 ? 1 : easeOutBack(rawP);
+      const vis = opacityP > 0 ? 'visible' : 'hidden';
+      if (group.style.visibility !== vis) group.style.visibility = vis;
+      const opStr = String(opacityP);
+      if (group.style.opacity !== opStr) group.style.opacity = opStr;
+      const pe = opacityP > 0.9 ? 'auto' : 'none';
+      if (group.style.pointerEvents !== pe) {
+        group.style.pointerEvents = pe;
+        group.setAttribute('tabindex', opacityP > 0.9 ? '0' : '-1');
+      }
+      const ah = String(opacityP <= 0);
+      if (group.getAttribute('aria-hidden') !== ah) group.setAttribute('aria-hidden', ah);
+      const scaleTf = `scale(${scaleP})`;
+      const growth = group._growth ?? (group._growth = group.querySelector('.fruit-growth'));
+      if (growth._tf !== scaleTf) {
+        growth.setAttribute('transform', scaleTf);
+        growth._tf = scaleTf;
+      }
     }
     canvas.classList.toggle('is-waiting', Boolean(waiting));
     canvas.dataset.growing = String(active);
@@ -995,13 +1533,17 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
   }
   function kick() {
     if (reduced.matches) {
-      if (frame) cancelAnimationFrame(frame);
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
       draw(performance.now());
       return;
     }
     if (!frame) frame = requestAnimationFrame(draw);
   }
   reduced.addEventListener('change', () => {
+    stopCameraMotion();
     canvas.getAnimations({ subtree: true }).forEach(a => a.finish());
     if (reduced.matches) {
       replayStarted = null;
@@ -1009,6 +1551,8 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
       completionFrom = completionTarget;
       newRound = 0;
     }
+    lastStaticKey = '';
+    lastTrunkKey = '';
     kick();
   });
   return {
@@ -1017,20 +1561,17 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
         now = performance.now();
       tree = next;
       options = opts;
+      const nextKey = layoutFingerprint(tree),
+        layoutChanged = nextKey !== lastLayoutKey;
       if (!previous || previous.current_round !== tree.current_round) previousLayout = layout;
-      layout = layoutTree(tree);
-      roundLayouts = new Map(
-        layout.rounds.map(({ round }) => [
-          round,
-          round === tree.current_round
-            ? layout
-            : layoutTree({
-                ...tree,
-                current_round: round,
-                nodes: tree.nodes.filter(n => n.round <= round)
-              })
-        ])
-      );
+      if (layoutChanged) {
+        layout = layoutTree(tree);
+        settledCache = buildSettledCache(layout);
+        roundLayouts = null;
+        lastLayoutKey = nextKey;
+        lastStaticKey = '';
+        lastTrunkKey = '';
+      }
       const target =
         (tree.status === 'complete' || opts.finished) &&
         tree.nodes.length > 0 &&
@@ -1043,7 +1584,10 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
         completionStartTop = layout.top;
         newRound = target ? 0 : tree.current_round;
         growingAt = now;
-        if (tree.status === 'complete' && target && !reduced.matches) replayStarted = now;
+        if (tree.status === 'complete' && target && !reduced.matches) {
+          ensureRoundLayouts();
+          replayStarted = now;
+        }
       } else {
         if (target !== completionTarget) {
           completionFrom = completion(now);
@@ -1055,7 +1599,11 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
           newRound = tree.current_round;
           growingAt = now;
           completionStartTop = layout.top;
-          zoom = 1;
+          stopCameraMotion();
+          zoom = targetZoom = 1;
+          panX = targetPanX = 0;
+          panY = targetPanY = 0;
+          lastStaticKey = '';
         }
       }
       if (previous && previous.status !== 'complete' && tree.status === 'complete' && target)
@@ -1067,7 +1615,7 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
         fruitingAt = -Infinity;
       }
       for (const n of tree.nodes) {
-        const p = layout.nodes.find(p => p.id === n.id);
+        const p = settledCache.byId.get(n.id).node;
         let view = views.get(n.id);
         if (!view) {
           view = svg('g', {
@@ -1108,24 +1656,50 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
         view.dataset.status = status;
         view.dataset.round = String(n.round);
         view.dataset.local = String(Boolean(local));
-        view.setAttribute('transform', `translate(${p.bloomX} ${p.bloomY})`);
+        const tf = `translate(${p.bloomX} ${p.bloomY})`;
+        if (view._tf !== tf) {
+          view.setAttribute('transform', tf);
+          view._tf = tf;
+        }
         view.setAttribute(
           'aria-label',
           `第 ${n.round} 轮，${n.question}，${names[status]}${local ? '，本轮未提交' : ''}`
         );
-        const symbol = view.querySelector('use');
-        symbol.setAttribute('href', '#' + symbols[status]);
-        symbol.setAttribute('transform', status === 'needs_review' ? `rotate(${p.angle})` : '');
+        const symbol = view._symbol ?? (view._symbol = view.querySelector('use'));
+        const href = '#' + symbols[status];
+        if (symbol._href !== href) {
+          symbol.setAttribute('href', href);
+          symbol._href = href;
+        }
+        const rot = status === 'needs_review' ? `rotate(${p.angle})` : '';
+        if (symbol._rot !== rot) {
+          symbol.setAttribute('transform', rot);
+          symbol._rot = rot;
+        }
         if (status === 'unclear' || status === 'deferred')
           symbol.getAnimations().forEach(animation => animation.cancel());
-        else if (prior && prior !== status && !reduced.matches)
-          symbol.animate(
-            [
-              { opacity: 0.1, transform: 'scale(.15)' },
-              { opacity: 1, transform: 'scale(1)' }
-            ],
-            { duration: 520, easing: 'cubic-bezier(.2,.8,.3,1)' }
-          );
+        else if (prior && prior !== status && !reduced.matches) {
+          if (status === 'answered') {
+            symbol.animate(
+              [
+                { opacity: 0.12, transform: 'scale(.14) rotate(-8deg)' },
+                { opacity: 1, transform: 'scale(1.14) rotate(2deg)', offset: 0.66 },
+                { opacity: 1, transform: 'scale(.97) rotate(-.5deg)', offset: 0.85 },
+                { opacity: 1, transform: 'scale(1) rotate(0deg)' }
+              ],
+              { duration: 520, easing: 'cubic-bezier(.22,1,.36,1)' }
+            );
+          } else {
+            symbol.animate(
+              [
+                { opacity: 0.15, transform: 'scale(.2)' },
+                { opacity: 1, transform: 'scale(1.06)', offset: 0.72 },
+                { opacity: 1, transform: 'scale(1)' }
+              ],
+              { duration: 520, easing: 'cubic-bezier(.22,1,.36,1)' }
+            );
+          }
+        }
         view.classList.toggle('is-current', opts.currentId === n.id);
       }
       if (tree.status === 'complete' && target)
@@ -1172,6 +1746,7 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
               fruit.number
             )
           );
+          group._growth = body;
           group.append(
             svg('title'),
             svg('path', {
@@ -1207,9 +1782,10 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
       kick();
     },
     focusNode(id) {
-      const n = layout?.nodes.find(n => n.id === id);
+      const n = settledCache?.byId.get(id)?.node ?? layout?.nodes.find(n => n.id === id);
       if (!n) return;
-      zoom = 2.5;
+      stopCameraMotion();
+      zoom = targetZoom = 2.5;
       canvas.setAttribute('viewBox', `${n.bloomX - 200} ${n.bloomY - 180} 400 360`);
       views.get(id)?.focus();
     },
@@ -1218,6 +1794,7 @@ export function createDecisionTree(container, { onNode = () => {}, onFruit = () 
     },
     destroy() {
       if (frame) cancelAnimationFrame(frame);
+      stopCameraMotion();
       hideTip();
     }
   };

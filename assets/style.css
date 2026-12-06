@@ -130,11 +130,19 @@ button:disabled:hover {
   font-size: 14px;
   letter-spacing: 0.06em;
   white-space: nowrap;
+  transition:
+    color 0.16s var(--ease),
+    background-color 0.16s var(--ease),
+    border-color 0.16s var(--ease),
+    transform 0.16s var(--ease);
 }
 .primary:hover {
   background: #45413a;
   border-color: #45413a;
   color: #fffaf0;
+}
+.primary:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .primary:disabled,
 .primary:disabled:hover {
@@ -162,6 +170,8 @@ summary:focus-visible {
   pointer-events: none;
   z-index: 0;
   opacity: 0.22;
+  background-repeat: repeat;
+  background-size: 128px 128px;
 }
 
 /* ---------- header ---------- */
@@ -394,6 +404,11 @@ main:has(#card[data-scene='questions']) {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  touch-action: pan-x pan-y;
+}
+.tree-viewport.is-panning {
+  cursor: grabbing;
+  user-select: none;
 }
 .tree-viewport > svg {
   display: block;
@@ -681,7 +696,13 @@ main:has(#card[data-scene='questions']) {
   line-height: 1.45;
   color: #33372f;
   cursor: pointer;
-  transition: background-color 0.15s;
+  transition:
+    background-color 0.16s var(--ease),
+    border-color 0.16s var(--ease),
+    transform 0.14s var(--ease);
+}
+.option:active {
+  transform: scale(0.985);
 }
 .option + .option {
   margin-top: 5px;
@@ -1418,12 +1439,14 @@ body.note-open #completion-mascot {
   color: var(--text);
   text-decoration: none;
   transition:
-    border-color 0.15s,
-    background-color 0.15s;
+    border-color 0.16s var(--ease),
+    background-color 0.16s var(--ease),
+    transform 0.18s var(--ease);
 }
 .chapters a.chapter-row:hover {
   border-color: var(--ink);
   background: var(--wash);
+  transform: translateY(-1px);
 }
 .chapter-number {
   display: grid;
