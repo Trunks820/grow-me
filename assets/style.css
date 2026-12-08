@@ -586,6 +586,7 @@ main:has(#card[data-scene='questions']) {
   position: fixed;
   z-index: var(--z-bubble);
   pointer-events: none;
+  will-change: transform;
 }
 #node-dialog {
   position: fixed;

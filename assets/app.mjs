@@ -654,6 +654,43 @@ function allAnsweredText(nodes) {
 function deliveryUnderway() {
   return Boolean(delivery) || (noteMode === 'reply' && replyTimer !== null && roundCanSubmit());
 }
+function buildFlightKeyframes(dx, dy, { lift, maxTilt, landSquash = true }) {
+  // Sample a true quadratic Bezier arc with an explicit S-curve speed profile so
+  // takeoff, mid-air glide, deceleration, and soft cushion landing are all visible.
+  const steps = 20,
+    arriveAt = landSquash ? 0.9 : 1,
+    cx = dx * 0.5,
+    cy = dy * 0.5 - lift,
+    frames = [];
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps,
+      // Smooth ease-in-out (blended smoothstep + cubic) — gentle start, buoyant mid-glide, soft stop.
+      smooth = u * u * (3 - 2 * u),
+      cubic = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2,
+      p = smooth * 0.45 + cubic * 0.55,
+      inv = 1 - p,
+      x = inv * inv * dx + 2 * inv * p * cx,
+      y = inv * inv * dy + 2 * inv * p * cy,
+      arcBell = Math.sin(u * Math.PI),
+      tilt = maxTilt * arcBell,
+      sx = 1 + (u < 0.25 ? -0.04 * (1 - u / 0.25) : 0.025 * arcBell),
+      sy = 1 + (u < 0.25 ? 0.05 * (1 - u / 0.25) : -0.025 * arcBell);
+    frames.push({
+      offset: Number((u * arriveAt).toFixed(4)),
+      transform: `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${tilt.toFixed(2)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`
+    });
+  }
+  if (landSquash) {
+    frames.push(
+      { offset: 0.94, transform: 'translate(0px, 2px) scale(1.045, 0.955)' },
+      { offset: 1, transform: 'none' }
+    );
+  } else {
+    frames[frames.length - 1] = { offset: 1, transform: 'none' };
+  }
+  return frames;
+}
+
 function startRoundDelivery(id) {
   if (busy || stopped || !roundCanSubmit()) return false;
   resumeDelivery = null;
@@ -668,16 +705,11 @@ function startRoundDelivery(id) {
       x = bud ? bud.left + bud.width / 2 - (end.left + end.width / 2) : -56,
       y = bud ? bud.top - end.height / 2 - end.top : 24,
       dist = Math.hypot(x, y),
-      lift = Math.min(36, Math.max(18, dist * 0.1));
-    deliveryArt.animate(
-      [
-        { transform: `translate(${x}px, ${y}px) scale(0.95, 1.05)` },
-        { transform: `translate(${x * 0.45}px, ${y * 0.45 - lift}px) rotate(-6deg) scale(1.03, 0.97)`, offset: 0.55 },
-        { transform: 'translate(0, 2px) scale(1.02, 0.98)', offset: 0.88 },
-        { transform: 'none' }
-      ],
-      { duration: 680, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-    );
+      lift = clamp(30 + dist * 0.14, 30, 68);
+    deliveryArt.animate(buildFlightKeyframes(x, y, { lift, maxTilt: -7 }), {
+      duration: 720,
+      easing: 'linear'
+    });
   }
   syncDeliveryClock();
   deliveryUndo.focus({ preventScroll: true });
@@ -1157,42 +1189,47 @@ function showNote() {
   dialog.scrollTop = 0;
   positionNote(true);
   if (!reducedMotion.matches) {
+    let flightDuration = 0;
     if (from && !mascot.hasAttribute('hidden')) {
       mascot.getAnimations().forEach(animation => animation.cancel());
       const to = mascot.getBoundingClientRect(),
         dx = from.x - to.x,
         dy = from.y - to.y,
-        dist = Math.hypot(dx, dy),
-        duration = clamp(Math.round(230 + dist * 0.24), 250, 420),
-        lift = clamp(12 + dist * 0.075, 12, 32),
-        tilt = Math.abs(dx) < 8 ? 0 : dx > 0 ? -4 : 4;
-      mascot.animate(
-        [
-          { transform: `translate(${dx}px, ${dy}px) scale(0.95, 1.05)` },
-          {
-            transform: `translate(${dx * 0.46}px, ${dy * 0.46 - lift}px) rotate(${tilt}deg) scale(1.03, 0.97)`,
-            offset: 0.52
-          },
-          { transform: 'translate(0, 1.5px) scale(1.03, 0.97)', offset: 0.86 },
-          { transform: 'none' }
-        ],
-        { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-      );
+        dist = Math.hypot(dx, dy);
+      if (dist > 1) {
+        flightDuration = clamp(Math.round(420 + dist * 0.36), 440, 640);
+        const lift = clamp(24 + dist * 0.14, 24, 64),
+          maxTilt = Math.abs(dx) < 10 ? 0 : dx > 0 ? -6.5 : 6.5;
+        mascot.animate(buildFlightKeyframes(dx, dy, { lift, maxTilt }), {
+          duration: flightDuration,
+          easing: 'linear'
+        });
+      }
     }
     dialog.getAnimations().forEach(animation => animation.cancel());
     bubbleLink.getAnimations().forEach(animation => animation.cancel());
-    const slide = sheetLayout.matches && (!wasOpen || oldPlacement !== 'sheet');
+    const slide = sheetLayout.matches && (!wasOpen || oldPlacement !== 'sheet'),
+      bubbleDelay = flightDuration ? Math.round(flightDuration * 0.28) : 0,
+      bubbleTiming = {
+        duration: 230,
+        delay: bubbleDelay,
+        fill: bubbleDelay ? 'backwards' : 'none',
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
+      };
     dialog.animate(
       [
-        { opacity: 0.25, transform: slide ? 'translateY(14px)' : 'scale(0.975) translateY(4px)' },
+        {
+          opacity: bubbleDelay ? 0.01 : 0.25,
+          transform: slide ? 'translateY(14px)' : 'scale(0.96) translateY(5px)'
+        },
         { opacity: 1, transform: 'none' }
       ],
-      { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      bubbleTiming
     );
     if (!bubbleLink.hasAttribute('hidden'))
       bubbleLink.animate(
-        [{ opacity: 0.25 }, { opacity: 1 }],
-        { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        [{ opacity: bubbleDelay ? 0.01 : 0.25 }, { opacity: 1 }],
+        bubbleTiming
       );
   }
   heading.focus({ preventScroll: true });
