@@ -97,9 +97,11 @@ def run(work):
             })
             assert code == 200
             expect(dialog).to_have_attribute('data-node-id', 'notice-again')
+            expect(dialog.locator('.rephrase-notice')).to_contain_text(f'换个说法重问第 1 轮那题：「{note}」')
             dialog.get_by_role('textbox').fill('要发邮件。')
             dialog.get_by_role('button', name='好了', exact=True).click()
             expect(dialog).to_have_attribute('data-node-id', 'rules-again')
+            expect(dialog.locator('.rephrase-notice')).to_contain_text('换个说法重问第 1 轮那题')
             dialog.get_by_role('textbox').fill('填写姓名。')
             dialog.get_by_role('button', name='好了', exact=True).click()
             expect(page.locator('#round-delivery')).to_be_visible()
@@ -109,6 +111,54 @@ def run(work):
             open_question(page, 'notice')
             expect(dialog.locator('.draft-hint')).to_contain_text('已换个说法')
             expect(dialog.locator('.answer')).to_contain_text(note)
+            page.keyboard.press('Escape')
+
+            # Verify choice-note rephrase notice (both zero-option replace and option+text refine)
+            r3_choice = node('pick', '第一版留快捷按钮吗？', deps=['signup'], round=3,
+                             options=[{'id': 'keep', 'label': '不做聊天栏，留按钮'}, {'id': 'drop', 'label': '都不放'}])
+            r3_blank = node('proto', '工人协议走哪条？', deps=['signup'], round=3,
+                            options=[{'id': 'cli', 'label': '复用 CLI'}, {'id': 'sdk', 'label': '走 SDK'}])
+            assert request(service.url, '/round', {'round': 3, 'expected_revision': 3, 'nodes': [r3_choice, r3_blank]})[0] == 200
+            expect(dialog).to_have_attribute('data-node-id', 'pick')
+            dialog.get_by_role('radio', name='不做聊天栏，留按钮', exact=True).click()
+            open_question(page, 'pick', edit=True)
+            dialog.locator('#answer-note').fill('按钮是干嘛的？')
+            dialog.locator('#confirm-answer').click()
+            expect(dialog).to_have_attribute('data-node-id', 'proto')
+            dialog.locator('#answer-note').fill('我不知道怎么挑')
+            dialog.locator('#confirm-answer').click()
+            page.keyboard.press('Escape')
+            dialog.get_by_role('button', name='交给 AI', exact=True).click()
+            expect(page.locator('#meta')).to_contain_text('已确认 5 / 5')
+
+            r4_pick = node('pick-refine', '解释清楚后，快捷按钮干脆不放？', deps=['pick'], round=4,
+                           options=[{'id': 'no', 'label': '对，都不放'}])
+            r4_pick['rephrases'] = 'pick'
+            r4_proto = node('proto-decide', '按自用两周再比一次，选哪条？', deps=['proto'], round=4,
+                            options=[{'id': 'cli', 'label': '复用 CLI'}])
+            r4_proto['rephrases'] = 'proto'
+            assert request(service.url, '/round', {'round': 4, 'expected_revision': 5, 'nodes': [r4_pick, r4_proto]})[0] == 200
+            expect(dialog).to_have_attribute('data-node-id', 'pick-refine')
+            expect(dialog.locator('.rephrase-notice')).to_contain_text('这题定下后原选保留，冲突处以这题为准')
+            expect(dialog.locator('.rephrase-notice')).to_contain_text('按钮是干嘛的？')
+            # Deferring a refinement must NOT claim precedence in read mode.
+            dialog.get_by_role('button', name='先待定，以后再说', exact=True).click()
+            expect(dialog).to_have_attribute('data-node-id', 'proto-decide')
+            expect(dialog.locator('.rephrase-notice')).to_contain_text('这题定下后，会替换你第 3 轮那句：「我不知道怎么挑」')
+            dialog.get_by_role('radio', name='复用 CLI', exact=True).click()
+            page.keyboard.press('Escape')
+            dialog.get_by_role('button', name='交给 AI', exact=True).click()
+            open_question(page, 'pick-refine')
+            expect(dialog.locator('.rephrase-notice')).to_contain_text('待定 · 尚未替代第 3 轮那题')
+            open_question(page, 'pick-refine', edit=True)
+            dialog.get_by_role('radio', name='对，都不放', exact=True).click()
+            expect(page.locator('#meta')).to_contain_text('已确认 6 / 6')
+            open_question(page, 'pick')
+            expect(dialog.locator('.draft-hint')).to_contain_text('第 4 轮已追问定案')
+            open_question(page, 'pick-refine')
+            expect(dialog.locator('.rephrase-notice')).to_contain_text('冲突处以本题为准')
+            open_question(page, 'proto')
+            expect(dialog.locator('.draft-hint')).to_contain_text('已换个说法')
             assert not errors, errors
             browser.close()
     finally:

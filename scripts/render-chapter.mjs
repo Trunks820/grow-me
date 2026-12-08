@@ -2,9 +2,18 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fingerprint } from './document.mjs';
 import { validateTree } from './model.mjs';
-import { isDeferred, isUnresolved } from '../assets/answers.mjs';
-import { chapterAnchor, chapters } from '../assets/topics.mjs';
+import {
+  decisionText,
+  followupNote,
+  inFlightQuestionIds,
+  isDeferred,
+  isUnresolved,
+  replacedQuestionIds,
+  supersededBy
+} from '../assets/answers.mjs';
+import { chapterAnchor, chapterIdsByNode, chapters } from '../assets/topics.mjs';
 import { isMain } from './entry.mjs';
+import { normalizeTaskSpace } from './read-task.mjs';
 
 const escape = value =>
   String(value)
@@ -16,6 +25,50 @@ const escape = value =>
 // Work items cite confirmed answers by this ID in data-decisions.
 export const decisionId = id =>
   /^[a-z\d_-]+$/i.test(id) ? 'decided-' + id : 'decided~' + chapterAnchor(id);
+// Expected confirmed decisions as chapter rendering emits them, keyed by decision ID.
+export function expectedDecisionsForTree(tree, { chapterId = null } = {}) {
+  const nodes = tree?.nodes ?? [],
+    replaced = replacedQuestionIds(nodes),
+    inFlight = inFlightQuestionIds(nodes),
+    superseded = supersededBy(nodes),
+    chapterOf = chapterIdsByNode(tree),
+    selectedNodes = chapterId
+      ? (chapters(tree).find(c => c.id === chapterId)?.nodes ?? [])
+      : nodes.filter(node => !replaced.has(node.id));
+  return new Map(
+    selectedNodes
+      .filter(node => !inFlight.has(node.id) && node.answer && !isUnresolved(node.answer))
+      .map(node => {
+        const choices = node.answer.option_ids.map(id =>
+          normalizeTaskSpace(node.options.find(option => option.id === id).label)
+        );
+        const targets = superseded.get(node.id) ?? [];
+        const followup = normalizeTaskSpace(followupNote(targets));
+        return [
+          decisionId(node.id),
+          {
+            question: normalizeTaskSpace(node.question),
+            decision: decisionText(choices, node.answer.text, followup),
+            choices,
+            answer: node.answer.text,
+            followup,
+            supersededBy: targets.map(t => decisionId(t.id)),
+            chapterAnchor: chapterAnchor(chapterOf.get(node.id))
+          }
+        ];
+      })
+  );
+}
+// Expected frozen source nodes (including pending/deferred transcripts) mapped to their chapter anchor.
+export function expectedSourceNodesForTree(tree, { chapterId = null } = {}) {
+  const nodes = tree?.nodes ?? [],
+    replaced = replacedQuestionIds(nodes),
+    chapterOf = chapterIdsByNode(tree),
+    selectedNodes = chapterId
+      ? (chapters(tree).find(c => c.id === chapterId)?.nodes ?? [])
+      : nodes.filter(node => !replaced.has(node.id));
+  return new Map(selectedNodes.map(node => [node.id, chapterAnchor(chapterOf.get(node.id))]));
+}
 export function renderChapter(status, tree, chapterId, explanation, { title } = {}) {
   validateTree(tree);
   if (
@@ -48,8 +101,12 @@ export function renderChapter(status, tree, chapterId, explanation, { title } = 
   if (title !== undefined && (typeof title !== 'string' || !title.trim()))
     throw Error('章节标题需要一句可读的主题名');
   const deferredQuestions = [];
+  const superseded = supersededBy(tree.nodes);
+  const inFlight = inFlightQuestionIds(tree.nodes);
   const answers = chapter.nodes.map(node => {
     const pending = isDeferred(node.answer),
+      unsettledFollowup = inFlight.has(node.id),
+      notConfirmed = isUnresolved(node.answer) || unsettledFollowup,
       selected = node.answer.option_ids.map(id => node.options.find(option => option.id === id)),
       options = selected.length
         ? `<p><strong>${pending ? '你暂选' : '你选'}</strong></p><ul>${selected.map(option => `<li data-field="choice">${escape(option.label)}</li>`).join('')}</ul>`
@@ -57,14 +114,32 @@ export function renderChapter(status, tree, chapterId, explanation, { title } = 
       note = node.answer.text
         ? `<p><strong>你的原话</strong></p><div class="frozen-answer" data-field="answer">${escape(node.answer.text).replaceAll('\r', '&#13;')}</div>`
         : '',
-      state = pending ? ' data-pending-answer="true"' : '',
-      decision = isUnresolved(node.answer)
+      targets = !notConfirmed ? (superseded.get(node.id) ?? []) : [],
+      followupText = followupNote(targets),
+      supersededAttr = targets.length
+        ? ` data-superseded-by="${escape(targets.map(t => decisionId(t.id)).join(' '))}"`
+        : '',
+      followup = followupText
+        ? `<p class="decision-followup" data-field="followup">${escape(followupText)}</p>`
+        : '',
+      state = pending || unsettledFollowup ? ' data-pending-answer="true"' : '',
+      decision = notConfirmed
         ? ''
-        : ` id="${escape(decisionId(node.id))}" data-kind="decision"`,
-      label = pending ? ' <span class="question-origin">待定</span>' : '';
+        : ` id="${escape(decisionId(node.id))}" data-kind="decision"${supersededAttr}`,
+      label = pending
+        ? ' <span class="question-origin">待定</span>'
+        : unsettledFollowup
+          ? ' <span class="question-origin">追问未定</span>'
+          : '';
     if (pending) deferredQuestions.push(node.question);
-    return `<section data-source-node="${escape(node.id)}"${state}${decision}><p><strong>问</strong> <span data-field="question">${escape(node.question)}</span>${label}</p>${options}${note}</section>`;
+    return `<section data-source-node="${escape(node.id)}"${state}${decision}><p><strong>问</strong> <span data-field="question">${escape(node.question)}</span>${label}</p>${options}${note}${followup}</section>`;
   });
+  const movedNotice =
+    !answers.length && chapter.moved_to?.length
+      ? `<p class="chapter-moved">本话题已在后续追问中并入：${chapter.moved_to
+          .map(target => `<a href="#${escape(target.anchor)}">${escape(target.title)}</a>`)
+          .join('、')}。</p>`
+      : '';
   return {
     source: {
       session_id: tree.session_id,
@@ -77,8 +152,8 @@ export function renderChapter(status, tree, chapterId, explanation, { title } = 
     title: title?.trim() ?? binding.title,
     ...(deferredQuestions.length ? { deferred_questions: deferredQuestions } : {}),
     html: `<div class="writer-explanation">${explanation}</div>
-<details class="interview"><summary>访谈原话（${answers.length} 问）</summary>
-<div class="interview-answers">${answers.join('\n')}</div></details>`
+${movedNotice}<details class="interview"><summary>访谈原话（${answers.length} 问）</summary>
+<div class="interview-answers" data-interview-transcript="v2">${answers.join('\n')}</div></details>`
   };
 }
 if (isMain(import.meta.url)) {

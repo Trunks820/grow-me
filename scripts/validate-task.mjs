@@ -26,9 +26,10 @@ const relations = [
   ['constraints', new Set(['constraint'])],
   ['depends', workKinds],
   ['questions', new Set(['question'])],
-  ['decisions', new Set(['decision'])]
+  ['decisions', new Set(['decision'])],
+  ['superseded-by', new Set(['decision'])]
 ];
-const decisionFields = new Set(['question', 'choice', 'answer']);
+const decisionFields = new Set(['question', 'choice', 'answer', 'followup']);
 
 const text = (entry, field) => normalizeTaskSpace(entry._text[field].join(''));
 const refs = (entry, key) => splitTaskSpace(entry['data-' + key] || '');
@@ -46,6 +47,8 @@ function readRecord(html) {
   const ids = new Map();
   const anchors = [];
   const revisions = [];
+  const sourceNodes = new Map();
+  let decisionContract = false;
   const stack = [];
   function addText({ owner, field, visible, effectText }, value) {
     if (!visible || !owner) return;
@@ -60,14 +63,31 @@ function readRecord(html) {
 
   parseTaskHtml(html, {
     start(tag, attrs) {
-      let { owner, field, visible, effectText } = stack.at(-1) ?? { field: 'body', visible: true };
+      let { owner, field, visible, effectText, chapterAnchor } = stack.at(-1) ?? {
+        field: 'body',
+        visible: true,
+        chapterAnchor: null
+      };
       visible &&= !invisible.has(tag);
+      if (tag === 'article' && attrs.id?.startsWith('topic-')) chapterAnchor = attrs.id;
       if (attrs.id) ids.set(attrs.id, (ids.get(attrs.id) ?? 0) + 1);
       if (Object.hasOwn(attrs, 'data-task-record')) revisions.push(attrs['data-revision'] || '');
+      if (
+        visible &&
+        (attrs['data-decision-contract'] === 'v2' ||
+          attrs['data-interview-transcript'] === 'v2' ||
+          attrs['data-kind'] === 'decision')
+      ) {
+        decisionContract = true;
+      }
+      if (visible && tag === 'section' && attrs['data-source-node']) {
+        sourceNodes.set(attrs['data-source-node'], chapterAnchor);
+      }
       if (visible && field !== 'effects' && Object.hasOwn(attrs, 'data-kind')) {
         attrs._text = {
-          body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: []
+          body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: [], followup: []
         };
+        attrs._chapterAnchor = chapterAnchor;
         entries.push(attrs);
         owner = attrs;
         field = 'body';
@@ -86,7 +106,7 @@ function readRecord(html) {
           if (visible) owner._statusAttribute ??= taskStatusAttribute(attrs);
         } else if (kind(owner) === 'question' && attrs['data-field'] === 'origin') {
           field = 'origin';
-        } else if (kind(owner) === 'decision' && decisionFields.has(attrs['data-field'])) {
+        } else if (kind(owner) === 'decision' && field === 'body' && decisionFields.has(attrs['data-field'])) {
           field = attrs['data-field'];
           if (field === 'choice') owner._text.choice.push([]);
         } else if (workKinds.has(kind(owner))) {
@@ -97,7 +117,7 @@ function readRecord(html) {
         }
       }
       if (tag === 'a' && attrs.href?.startsWith('#')) anchors.push(unquote(attrs.href.slice(1)));
-      const frame = { tag, owner, field, visible, effectText };
+      const frame = { tag, owner, field, visible, effectText, chapterAnchor };
       // The verbatim answer keeps its exact text, so it gets no block spacing.
       if (blocks.has(tag) && field !== 'answer') addText(frame, ' ');
       if (!VOID_TAGS.has(tag)) stack.push(frame);
@@ -112,7 +132,11 @@ function readRecord(html) {
       if (stack.length) addText(stack.at(-1), value);
     }
   });
-  return { entries, ids, anchors, revisions };
+  return { entries, ids, anchors, revisions, sourceNodes, decisionContract };
+}
+
+export function hasHtmlDecisionContract(html) {
+  return readRecord(html).decisionContract;
 }
 
 export function taskDefinitions(html) {
@@ -124,108 +148,180 @@ export function taskDefinitions(html) {
 }
 
 function readDecision(entry) {
-  const labels = entry._text.choice.map(parts => normalizeTaskSpace(parts.join('')));
-  return { question: text(entry, 'question'), decision: decisionText(labels, entry._text.answer.join('')) };
+  const choices = entry._text.choice.map(parts => normalizeTaskSpace(parts.join('')));
+  const answer = entry._text.answer.join('');
+  const followup = text(entry, 'followup');
+  return {
+    question: text(entry, 'question'),
+    decision: decisionText(choices, answer, followup),
+    choices,
+    answer,
+    followup,
+    supersededBy: refs(entry, 'superseded-by'),
+    chapterAnchor: entry._chapterAnchor ?? null
+  };
+}
+
+const publicDecision = decision => ({ question: decision.question, decision: decision.decision, at: null });
+
+function decisionMatches(expected, actual) {
+  if (!expected) return false;
+  if (expected.question !== actual.question || expected.decision !== actual.decision) return false;
+  if (Object.hasOwn(expected, 'choices') && JSON.stringify(expected.choices) !== JSON.stringify(actual.choices))
+    return false;
+  if (Object.hasOwn(expected, 'answer') && expected.answer !== actual.answer) return false;
+  if (Object.hasOwn(expected, 'followup') && expected.followup !== actual.followup) return false;
+  if (
+    Object.hasOwn(expected, 'supersededBy') &&
+    JSON.stringify(expected.supersededBy) !== JSON.stringify(actual.supersededBy)
+  )
+    return false;
+  if (Object.hasOwn(expected, 'chapterAnchor') && expected.chapterAnchor !== actual.chapterAnchor)
+    return false;
+  return true;
 }
 
 function manifestPacks(work, questions, decisions, index, errors) {
   const assigned = new Set();
   const decided = new Set();
-  const packs = work.map(item => {
+  const includeDecision = (seenInPack, decisionIds, ref) => {
+    if (seenInPack.has(ref) || !decisions.has(ref)) return;
+    seenInPack.add(ref);
+    decisionIds.push(ref);
+    decided.add(ref);
+    for (const nextRef of refs(index.get(ref), 'superseded-by'))
+      includeDecision(seenInPack, decisionIds, nextRef);
+  };
+  const packRecords = work.map(item => {
     const body = text(item, 'body');
     const title = text(item, 'title') || body || text(item, 'goal');
     const goal = text(item, 'goal') || body || title;
     if (!goal) errors.push(`${item.id}: missing readable work title or goal`);
     const questionIds = [...new Set(refs(item, 'questions'))];
     for (const id of questionIds) assigned.add(id);
-    const decisionIds = [...new Set(refs(item, 'decisions'))];
-    for (const id of decisionIds) decided.add(id);
+    const decisionIds = [];
+    const seenInPack = new Set();
+    for (const ref of refs(item, 'decisions')) includeDecision(seenInPack, decisionIds, ref);
     return {
-      id: item.id,
-      title,
-      goal,
-      depends_on: refs(item, 'depends'),
-      acceptance_criteria: refs(item, 'criteria').map(
-        ref => `${ref} · ${text(index.get(ref), 'body')}`
-      ),
-      open_questions: questionIds.map(ref => questions.get(ref)),
-      decisions: decisionIds.map(ref => ({ ...decisions.get(ref), at: null })),
-      external_effects: item._text.effects
-        .map(parts => normalizeTaskSpace(parts.join('')))
-        .filter(effect => effect && effect !== '无'),
-      scope_files: [],
-      tags: []
+      seenInPack,
+      decisionIds,
+      pack: {
+        id: item.id,
+        title,
+        goal,
+        depends_on: refs(item, 'depends'),
+        acceptance_criteria: refs(item, 'criteria').map(
+          ref => `${ref} · ${text(index.get(ref), 'body')}`
+        ),
+        open_questions: questionIds.map(ref => questions.get(ref)),
+        decisions: [],
+        external_effects: item._text.effects
+          .map(parts => normalizeTaskSpace(parts.join('')))
+          .filter(effect => effect && effect !== '无'),
+        scope_files: [],
+        tags: []
+      }
     };
   });
   const unassigned = [...questions]
     .filter(([id]) => !assigned.has(id))
     .map(([, question]) => question);
-  const undecided = [...decisions]
-    .filter(([id]) => !decided.has(id))
-    .map(([, decision]) => ({ ...decision, at: null }));
-  const firstRoot = packs.find(pack => !pack.depends_on.length);
+  const firstRootRecord = packRecords.find(record => !record.pack.depends_on.length);
   if (unassigned.length) {
-    if (firstRoot) firstRoot.open_questions.push(...unassigned);
+    if (firstRootRecord) firstRootRecord.pack.open_questions.push(...unassigned);
     else errors.push('Unassigned questions need a work item without dependencies');
   }
-  firstRoot?.decisions.push(...undecided);
-  // Plans without confirmed answers keep the shared ai-dev-workflow pack shape.
-  for (const pack of packs) if (!pack.decisions.length) delete pack.decisions;
+  if (firstRootRecord) {
+    for (const id of decisions.keys()) {
+      if (!decided.has(id)) includeDecision(firstRootRecord.seenInPack, firstRootRecord.decisionIds, id);
+    }
+  }
+  const packs = packRecords.map(({ pack, decisionIds }) => {
+    pack.decisions = decisionIds.map(ref => publicDecision(decisions.get(ref)));
+    // Plans without confirmed answers keep the shared ai-dev-workflow pack shape.
+    if (!pack.decisions.length) delete pack.decisions;
+    return pack;
+  });
   return packs;
 }
 
 export function validateTask(
   html,
-  { handoff = false, expectedQuestions = [], expectedDecisions = null } = {}
+  {
+    handoff = false,
+    expectedQuestions = [],
+    expectedDecisions = null,
+    requiredDecisionIds = null,
+    requiredSourceNodes = null,
+    decisionsOnly = false
+  } = {}
 ) {
-  const { entries, ids, anchors, revisions } = readRecord(html);
+  const { entries, ids, anchors, revisions, sourceNodes } = readRecord(html);
   const errors = [];
-  for (const [name, count] of ids) {
-    if (count !== 1) errors.push('Duplicate ID: ' + name);
+  if (!decisionsOnly) {
+    for (const [name, count] of ids) {
+      if (count !== 1) errors.push('Duplicate ID: ' + name);
+    }
+    if (revisions.length !== 1 || !normalizeTaskSpace(revisions[0]) || revisions[0].includes('{{'))
+      errors.push('Expected one filled task record revision');
   }
-  if (revisions.length !== 1 || !normalizeTaskSpace(revisions[0]) || revisions[0].includes('{{'))
-    errors.push('Expected one filled task record revision');
 
   const index = new Map(entries.map(entry => [entryId(entry), entry]));
   const questions = new Map();
   const decisions = new Map();
   for (const entry of entries) {
     const name = entry.id || '(missing id)';
-    if (!entry.id) errors.push('Definition missing ID: ' + kind(entry));
-    for (const attribute of ['data-questions', 'data-decisions']) {
-      if (Object.hasOwn(entry, attribute) && !workKinds.has(kind(entry)))
-        errors.push(`${name}: ${attribute} requires a work item or phase`);
-    }
-    for (const [relation, kinds] of relations) {
-      for (const ref of refs(entry, relation)) {
-        if (!index.has(ref)) errors.push(`${name}: missing reference ${ref}`);
-        else if (!kinds.has(kind(index.get(ref))))
-          errors.push(`${name}: wrong reference type ${ref}`);
+    if (!decisionsOnly) {
+      if (!entry.id) errors.push('Definition missing ID: ' + kind(entry));
+      for (const attribute of ['data-questions', 'data-decisions']) {
+        if (Object.hasOwn(entry, attribute) && !workKinds.has(kind(entry)))
+          errors.push(`${name}: ${attribute} requires a work item or phase`);
       }
-    }
-    if (kind(entry) === 'criterion') {
-      if (!refs(entry, 'requirements').length) errors.push(`${name}: missing requirement source`);
-      if (!statuses.has(entry._statusAttribute ?? text(entry, 'status')))
-        errors.push(`${name}: missing/invalid criterion status`);
-      if (handoff && !text(entry, 'body')) errors.push(`${name}: missing readable criterion text`);
-    }
-    if (kind(entry) === 'question') {
-      const question = text(entry, 'body');
-      if (!question) errors.push(`${name}: missing readable question text`);
-      questions.set(name, question);
+      if (Object.hasOwn(entry, 'data-superseded-by') && kind(entry) !== 'decision')
+        errors.push(`${name}: data-superseded-by requires a decision`);
+      for (const [relation, kinds] of relations) {
+        for (const ref of refs(entry, relation)) {
+          if (!index.has(ref)) errors.push(`${name}: missing reference ${ref}`);
+          else if (!kinds.has(kind(index.get(ref))))
+            errors.push(`${name}: wrong reference type ${ref}`);
+        }
+      }
+      if (kind(entry) === 'criterion') {
+        if (!refs(entry, 'requirements').length) errors.push(`${name}: missing requirement source`);
+        if (!statuses.has(entry._statusAttribute ?? text(entry, 'status')))
+          errors.push(`${name}: missing/invalid criterion status`);
+        if (handoff && !text(entry, 'body')) errors.push(`${name}: missing readable criterion text`);
+      }
+      if (kind(entry) === 'question') {
+        const question = text(entry, 'body');
+        if (!question) errors.push(`${name}: missing readable question text`);
+        questions.set(name, question);
+      }
     }
     if (kind(entry) === 'decision') {
       const decision = readDecision(entry);
       if (!decision.question || !decision.decision)
         errors.push(`${name}: missing question or answer text`);
       const expected = expectedDecisions?.get(name);
-      if (
-        expectedDecisions &&
-        (expected?.question !== decision.question || expected.decision !== decision.decision)
-      )
+      if (expectedDecisions && !decisionMatches(expected, decision))
         errors.push(`${name}: decision does not match a confirmed frozen answer`);
       decisions.set(name, decision);
     }
+  }
+  const required = requiredDecisionIds ?? (expectedDecisions ? new Set(expectedDecisions.keys()) : null);
+  if (required) {
+    for (const id of required) {
+      if (!decisions.has(id)) errors.push(`${id}: missing confirmed frozen answer`);
+    }
+  }
+  if (requiredSourceNodes) {
+    for (const [nodeId, expectedAnchor] of requiredSourceNodes) {
+      if (!sourceNodes.has(nodeId) || sourceNodes.get(nodeId) !== expectedAnchor)
+        errors.push(`${nodeId}: missing frozen interview answer`);
+    }
+  }
+  if (decisionsOnly) {
+    return { valid: !errors.length, errors: [...new Set(errors)] };
   }
   for (const anchor of anchors) {
     if (anchor && !ids.has(anchor)) errors.push('Missing anchor: ' + anchor);

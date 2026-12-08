@@ -263,6 +263,13 @@ textarea:focus-visible {
 .frozen-answer {
   white-space: pre-wrap;
 }
+.decision-followup {
+  margin: 6px 0 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
 .work-item[data-number] {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
@@ -719,10 +726,30 @@ li {
     ]);
     for (const x of nodes())
       if (x.dataset.kind === 'constraint' && x.dataset.global === 'true') constraintIds.add(x.id);
+    const decisionIds = new Set();
+    const includeDecision = (set, id) => {
+      if (set.has(id)) return;
+      const entry = info.index.get(id);
+      if (!entry || entry.dataset.kind !== 'decision') return;
+      set.add(id);
+      for (const nextId of split(entry.dataset.supersededBy)) includeDecision(set, nextId);
+    };
+    for (const id of collect('decisions')) includeDecision(decisionIds, id);
+    const allWork = nodes().filter(x => ['work', 'phase'].includes(x.dataset.kind));
+    const firstRoot = allWork.find(x => !split(x.dataset.depends).length);
+    if (target === firstRoot) {
+      const assigned = new Set();
+      for (const item of allWork)
+        for (const id of split(item.dataset.decisions)) includeDecision(assigned, id);
+      for (const item of nodes())
+        if (item.dataset.kind === 'decision' && !assigned.has(item.id))
+          includeDecision(decisionIds, item.id);
+    }
     return {
       requirements: requirementNodes,
       criteria: allCriteria,
       constraints: [...constraintIds].map(id => info.index.get(id)),
+      decisions: [...decisionIds].map(id => info.index.get(id)),
       dependencies: collect('depends').map(id => info.index.get(id))
     };
   }
@@ -739,7 +766,8 @@ li {
       ['任务与工作项', [target]],
       ['需求原文', scope.requirements],
       ['验收原文（含关联最终业务验收）', scope.criteria],
-      ['适用约束', scope.constraints]
+      ['适用约束', scope.constraints],
+      ...(scope.decisions.length ? [['已确认决定', scope.decisions]] : [])
     ];
     const body = sections
       .map(

@@ -8,14 +8,15 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {validateAnswer,validateTree,publishRound} from '../scripts/model.mjs';
+import {validateAnswer,validateTree,publishRound,reopenDecision,editDecision,submitRound} from '../scripts/model.mjs';
 import {checkOnce} from '../scripts/check.mjs';
-import {fingerprint} from '../scripts/document.mjs';
-import {renderChapter} from '../scripts/render-chapter.mjs';
+import {fingerprint,validateDocument} from '../scripts/document.mjs';
+import {renderChapter,expectedDecisionsForTree} from '../scripts/render-chapter.mjs';
 import {composeDocument} from '../scripts/compose-document.mjs';
-import {chapters} from '../assets/topics.mjs';
-import {recommendationBasis} from '../assets/answers.mjs';
-import {recommendationDigest} from '../scripts/recommendations.mjs';
+import {chapters,chapterIdsByNode} from '../assets/topics.mjs';
+import {followupNote,inFlightQuestionIds,recommendationBasis,replacedQuestionIds,supersededBy} from '../assets/answers.mjs';
+import {recommendationDigest,recommendationView} from '../scripts/recommendations.mjs';
+import {interviewContext} from '../scripts/context.mjs';
 
 const run=promisify(execFile),server=fileURLToPath(new URL('../scripts/server.mjs',import.meta.url)),checker=fileURLToPath(new URL('../scripts/check.mjs',import.meta.url));
 const options=[{id:'a',label:'邮件通知'},{id:'b',label:'站内通知'},{id:'none',label:'都不需要',exclusive:true}];
@@ -218,6 +219,975 @@ test('round accepts a link to an unclear question and replaces it only after the
   deferredOld.nodes.find(n => n.id === 'confirmation').answer = { option_ids: [], text: '', deferred: true };
   validateTree(deferredOld);
   assert.ok(chapters(deferredOld)[0].nodes.some(n => n.id === 'confirmation' && n.answer.deferred));
+});
+
+test('rephrases accepts choice questions with written text, drops text-only intermediates upon confirmation, and annotates option-bearing choices', async t => {
+  const seed = tree([
+    node('clean', {
+      question: '要默认开启暗色模式吗？',
+      input: 'single_choice',
+      options: [{ id: 'yes', label: '开启' }, { id: 'no', label: '关闭' }],
+      answer: { option_ids: ['no'], text: '' },
+      status: 'answered'
+    }),
+    node('deferred_choice', {
+      question: '以后要不要多语言？',
+      input: 'single_choice',
+      options: [{ id: 'zh', label: '只做中文' }, { id: 'i18n', label: '支持双语' }],
+      answer: { option_ids: [], text: '再想想', deferred: true },
+      status: 'answered'
+    }),
+    node('protocol', {
+      question: '工人底层走哪条协议？',
+      input: 'single_choice',
+      options: [{ id: 'cli', label: '复用 CLI' }, { id: 'sdk', label: '走 SDK' }],
+      answer: { option_ids: [], text: '这个我还真不知道怎么挑' },
+      status: 'answered'
+    }),
+    node('entry', {
+      question: '怎么处理右侧聊天栏？',
+      input: 'single_choice',
+      options: [
+        { id: 'drop_chat', label: '不做聊天栏；配一个终端快捷按钮' },
+        { id: 'full_chat', label: '保留聊天栏' }
+      ],
+      answer: { option_ids: ['drop_chat'], text: '终端快捷按钮是干嘛？' },
+      status: 'answered'
+    })
+  ]);
+  const s = await service(t, seed);
+
+  // Clean option-only choice and deferred choice must still be rejected as rephrases targets.
+  for (const target of ['clean', 'deferred_choice']) {
+    const res = await s.post('/round', {
+      round: 2,
+      expected_revision: 0,
+      nodes: [
+        node('bad', {
+          question: '不该被允许的换问',
+          input: 'single_choice',
+          options: [{ id: 'x', label: '项' }],
+          depends_on: [target],
+          rephrases: target,
+          round: 2
+        })
+      ]
+    });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /rephrases/);
+  }
+
+  // Round 2: rephrases both zero-option text-only (protocol) and option+text (entry).
+  const r2Nodes = [
+    node('protocol_r2', {
+      question: '按自用两周前提再比一次，工人走哪条协议？',
+      input: 'single_choice',
+      options: [{ id: 'cli', label: '复用 CLI' }, { id: 'sdk', label: '走 SDK' }],
+      depends_on: ['protocol'],
+      chapter_id: 'protocol',
+      rephrases: 'protocol',
+      round: 2
+    }),
+    node('shortcut_r2', {
+      question: '终端按钮就是一键弹 PowerShell，这类按钮留哪种？',
+      input: 'single_choice',
+      options: [{ id: 'keep', label: '保留' }, { id: 'none', label: '都不放' }],
+      depends_on: ['entry'],
+      chapter_id: 'entry',
+      rephrases: 'entry',
+      round: 2
+    })
+  ];
+  assert.equal((await s.post('/round', { round: 2, expected_revision: 0, nodes: r2Nodes })).status, 200);
+
+  // Before round 2 is confirmed (or if deferred), neither old choice is replaced or annotated.
+  const pendingR2 = await s.state();
+  assert.equal(replacedQuestionIds(pendingR2.nodes).size, 0);
+  assert.equal(supersededBy(pendingR2.nodes).size, 0);
+  const deferredR2 = structuredClone(pendingR2);
+  deferredR2.nodes.find(n => n.id === 'protocol_r2').status = 'answered';
+  deferredR2.nodes.find(n => n.id === 'protocol_r2').answer = { option_ids: [], text: '', deferred: true };
+  assert.equal(replacedQuestionIds(deferredR2.nodes).has('protocol'), false);
+
+  // User replies with text-only follow-up on both in round 2, then confirms options in round 3.
+  assert.equal(
+    (await s.post('/submit', {
+      round: 2,
+      expected_revision: 1,
+      answers: [
+        { id: 'protocol_r2', answer: { option_ids: [], text: '所以不需要看日志？' } },
+        { id: 'shortcut_r2', answer: { option_ids: [], text: '感觉都可以不做，为啥要做？' } }
+      ]
+    })).status,
+    200
+  );
+  const r3Nodes = [
+    node('protocol_r3', {
+      question: '先解个误会：CLI 一样能看实时日志，第一版怎么定？',
+      input: 'single_choice',
+      options: [{ id: 'cli', label: '复用 CLI 并隔成独立接口' }, { id: 'sdk', label: '直接上 SDK' }],
+      depends_on: ['protocol_r2'],
+      chapter_id: 'protocol',
+      rephrases: 'protocol_r2',
+      round: 3
+    }),
+    node('shortcut_r3', {
+      question: '第一版干脆不放外部快捷按钮，顶栏保持干净？',
+      input: 'single_choice',
+      options: [{ id: 'none', label: '对，都不放' }, { id: 'folder', label: '留打开文件夹' }],
+      depends_on: ['shortcut_r2'],
+      chapter_id: 'entry',
+      rephrases: 'shortcut_r2',
+      round: 3
+    })
+  ];
+  assert.equal((await s.post('/round', { round: 3, expected_revision: 2, nodes: r3Nodes })).status, 200);
+  assert.equal(
+    (await s.post('/submit', {
+      round: 3,
+      expected_revision: 3,
+      answers: [
+        { id: 'protocol_r3', answer: { option_ids: ['cli'], text: '' } },
+        { id: 'shortcut_r3', answer: { option_ids: ['none'], text: '' } }
+      ]
+    })).status,
+    200
+  );
+
+  const settled = await s.state();
+  const replaced = replacedQuestionIds(settled.nodes);
+  assert.deepEqual([...replaced].sort(), ['protocol', 'protocol_r2', 'shortcut_r2']);
+  // Option-bearing `entry` is NEVER dropped, and its supersession chain skips replaced `shortcut_r2` to `shortcut_r3`.
+  assert.equal(replaced.has('entry'), false);
+  assert.deepEqual(supersededBy(settled.nodes).get('entry')?.map(n => n.id), ['shortcut_r3']);
+
+  // Reopening protocol_r3 dynamically restores protocol_r2 without mutating historical answers.
+  const reopened = structuredClone(settled);
+  reopened.nodes.find(n => n.id === 'protocol_r3').status = 'needs_review';
+  assert.equal(replacedQuestionIds(reopened.nodes).has('protocol_r2'), false);
+  assert.equal(replacedQuestionIds(reopened.nodes).has('protocol'), true);
+
+  // Freeze, render chapters, compose document and export manifest; verify followup note survives validation.
+  const control = payload => s.post('/document/control', payload);
+  assert.equal((await control({ action: 'offer', expected_revision: 4 })).status, 200);
+  assert.equal((await control({ action: 'save', expected_revision: 4 })).status, 200);
+  let status = await (await fetch(s.url + '/document/status')).json();
+  const job = { expected_revision: 5, job_id: status.job_id };
+  assert.equal((await control({ action: 'claim', ...job })).status, 200);
+  status = await (await fetch(s.url + '/document/status')).json();
+  const frozen = await s.state();
+
+  const chClean = renderChapter(status, frozen, 'clean', '<p>主题设置。</p>');
+  const chDeferred = renderChapter(status, frozen, 'deferred_choice', '<p>多语言待定。</p>');
+  const chProtocol = renderChapter(status, frozen, 'protocol', '<p>工人协议。</p>');
+  const chEntry = renderChapter(status, frozen, 'entry', '<p>主界面入口。</p>');
+
+  assert.doesNotMatch(chProtocol.html, /data-source-node="protocol"/);
+  assert.doesNotMatch(chProtocol.html, /data-source-node="protocol_r2"/);
+  assert.match(chProtocol.html, /data-source-node="protocol_r3"/);
+  assert.match(chEntry.html, /data-source-node="entry"/);
+  assert.doesNotMatch(chEntry.html, /data-source-node="shortcut_r2"/);
+  assert.match(chEntry.html, /data-field="followup"/);
+  assert.ok(chEntry.html.includes(followupNote(r3Nodes[1])));
+
+  const source = chEntry.source;
+  const partsDir = join(s.root, 'parts');
+  const statusFile = join(s.root, 'status.json');
+  writeFileSync(statusFile, JSON.stringify(status, null, 2) + '\n', 'utf8');
+  const allParts = {
+    'ch-clean.json': chClean,
+    'ch-deferred.json': chDeferred,
+    'ch-protocol.json': chProtocol,
+    'ch-entry.json': chEntry,
+    'design.json': { source, view: 'design', html: '<article id="R1" data-kind="requirement">精简主界面与协议</article>' },
+    'plan.json': {
+      source,
+      view: 'plan',
+      html: '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1" data-decisions="decided-entry decided-protocol_r3"><span data-field="status">planned</span>实现主界面和工人驱动</article><article id="W2" data-kind="work" data-depends="W1" data-requirements="R1" data-criteria="AC1" data-decisions="decided-shortcut_r3"><span data-field="status">planned</span>确认顶栏按钮收口</article>'
+    },
+    'acceptance.json': { source, view: 'acceptance', html: '<article id="AC1" data-kind="criterion" data-requirements="R1"><span data-field="status">unverified</span>主界面无快捷按钮且复用 CLI</article>' }
+  };
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(partsDir, { recursive: true });
+  for (const [name, payload] of Object.entries(allParts))
+    writeFileSync(join(partsDir, name), JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  const composer = fileURLToPath(new URL('../scripts/compose-document.mjs', import.meta.url));
+  await run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]);
+  const manifest = JSON.parse(readFileSync(join(s.root, 'task.manifest.json'), 'utf8'));
+  const w1 = manifest.packs.find(p => p.id === 'W1');
+  const entryDecision = w1.decisions.find(d => d.question === '怎么处理右侧聊天栏？');
+  assert.ok(entryDecision, 'option-bearing decision must be preserved');
+  assert.match(entryDecision.decision, /不做聊天栏/);
+  assert.match(entryDecision.decision, /后续第 3 轮追问已定：「第一版干脆不放外部快捷按钮，顶栏保持干净？」，两处冲突时以那条为准。/);
+  // Even though W1 only cited decided-entry and W2 cited decided-shortcut_r3, W1 automatically carries shortcut_r3's full answer.
+  const carried = w1.decisions.find(d => d.question === '第一版干脆不放外部快捷按钮，顶栏保持干净？');
+  assert.ok(carried, 'superseded decision pack must auto-carry the final resolution');
+  assert.match(carried.decision, /对，都不放/);
+  assert.equal(w1.decisions.some(d => d.decision.includes('这个我还真不知道怎么挑')), false);
+  assert.equal(w1.decisions.some(d => d.decision.includes('感觉都可以不做')), false);
+
+  // Tampering 1: stripping the code-generated followup note fails both compose-document and validateDocument (ready/preview).
+  const tampered = structuredClone(chEntry);
+  tampered.html = tampered.html.replace(/<p class="decision-followup"[^>]*>.*?<\/p>/, '');
+  writeFileSync(join(partsDir, 'ch-entry.json'), JSON.stringify(tampered, null, 2) + '\n', 'utf8');
+  await assert.rejects(
+    run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]),
+    /decision does not match a confirmed frozen answer/
+  );
+  const badHtml = readFileSync(s.document, 'utf8').replace(/<p class="decision-followup"[^>]*>.*?<\/p>/, '');
+  const badPreview = s.document + '.preview.html';
+  writeFileSync(badPreview, badHtml.replace('<article id="topic-', '<article data-chapter-ready="true" id="topic-'), 'utf8');
+  assert.throws(() => validateDocument(badPreview, frozen, status.job_id, { partial: true, chapterId: 'entry' }), /decision does not match/);
+
+  // Tampering 2: merging followup text into data-field="answer" OR nesting data-field="followup" inside answer must fail.
+  const merged = structuredClone(chEntry);
+  merged.html = merged.html
+    .replace(
+      /<div class="frozen-answer" data-field="answer">(.*?)<\/div><p class="decision-followup" data-field="followup">(.*?)<\/p>/,
+      '<div class="frozen-answer" data-field="answer">$1\n$2</div>'
+    );
+  writeFileSync(join(partsDir, 'ch-entry.json'), JSON.stringify(merged, null, 2) + '\n', 'utf8');
+  await assert.rejects(
+    run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]),
+    /decision does not match a confirmed frozen answer/
+  );
+  const nested = structuredClone(chEntry);
+  nested.html = nested.html.replace(
+    /<div class="frozen-answer" data-field="answer">(.*?)<\/div><p class="decision-followup" data-field="followup">(.*?)<\/p>/,
+    '<div class="frozen-answer" data-field="answer">$1<p class="decision-followup" data-field="followup">$2</p></div>'
+  );
+  writeFileSync(join(partsDir, 'ch-entry.json'), JSON.stringify(nested, null, 2) + '\n', 'utf8');
+  await assert.rejects(
+    run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]),
+    /decision does not match a confirmed frozen answer/
+  );
+
+  // Tampering 3: moving chEntry's decisions into chClean's chapter must fail both preview and final validation.
+  const entryDecisionsBlock = chEntry.html.match(/<section data-source-node="entry"[\s\S]*<\/section>/)[0];
+  const emptyEntry = structuredClone(chEntry);
+  emptyEntry.html = emptyEntry.html.replace(entryDecisionsBlock, '');
+  const stuffedClean = structuredClone(chClean);
+  stuffedClean.html = stuffedClean.html.replace('</div></details>', '\n' + entryDecisionsBlock + '</div></details>');
+  writeFileSync(join(partsDir, 'ch-entry.json'), JSON.stringify(emptyEntry, null, 2) + '\n', 'utf8');
+  writeFileSync(join(partsDir, 'ch-clean.json'), JSON.stringify(stuffedClean, null, 2) + '\n', 'utf8');
+  await assert.rejects(
+    run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]),
+    /decided-entry: decision does not match a confirmed frozen answer/
+  );
+  writeFileSync(join(partsDir, 'ch-clean.json'), JSON.stringify(chClean, null, 2) + '\n', 'utf8');
+
+  // Unassigned decision `entry` in default firstRoot pack must STILL auto-carry `shortcut_r3` even if W2 cites `shortcut_r3`.
+  writeFileSync(join(partsDir, 'ch-entry.json'), JSON.stringify(chEntry, null, 2) + '\n', 'utf8');
+  writeFileSync(
+    join(partsDir, 'plan.json'),
+    JSON.stringify(
+      {
+        source,
+        view: 'plan',
+        html: '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1" data-decisions="decided-protocol_r3"><span data-field="status">planned</span>实现主界面和工人驱动</article><article id="W2" data-kind="work" data-depends="W1" data-requirements="R1" data-criteria="AC1" data-decisions="decided-shortcut_r3"><span data-field="status">planned</span>确认顶栏按钮收口</article>'
+      },
+      null,
+      2
+    ) + '\n',
+    'utf8'
+  );
+  await run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]);
+  const defaultManifest = JSON.parse(readFileSync(join(s.root, 'task.manifest.json'), 'utf8'));
+  const defaultW1 = defaultManifest.packs.find(p => p.id === 'W1');
+  assert.ok(defaultW1.decisions.some(d => d.question === '怎么处理右侧聊天栏？'));
+  assert.ok(defaultW1.decisions.some(d => d.question === '第一版干脆不放外部快捷按钮，顶栏保持干净？'));
+
+  // Tampering 4: dropping an entire confirmed decision section (even if unreferenced) must fail completeness validation.
+  const dropped = structuredClone(chProtocol);
+  dropped.html = dropped.html.replace(/<section data-source-node="protocol_r3"[\s\S]*?<\/section>/, '');
+  writeFileSync(join(partsDir, 'ch-protocol.json'), JSON.stringify(dropped, null, 2) + '\n', 'utf8');
+  await assert.rejects(
+    run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]),
+    /decided-protocol_r3: missing confirmed frozen answer/
+  );
+
+  // Tampering 5: stripping the ENTIRE interview transcript block from ALL chapters on a rephrases tree must STILL fail --parts!
+  for (const [name, payload] of Object.entries(allParts)) {
+    if (!name.startsWith('ch-')) continue;
+    const stripped = structuredClone(payload);
+    stripped.html = '<div class="writer-explanation"><p>只留说明，删光访谈原话。</p></div>';
+    writeFileSync(join(partsDir, name), JSON.stringify(stripped, null, 2) + '\n', 'utf8');
+  }
+  await assert.rejects(
+    run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]),
+    /missing confirmed frozen answer/
+  );
+});
+
+test('rephrases edge cases: review propagation, in-flight request-plan, branching, guidance/context, historical compat and cross-chapter roots', async t => {
+  // 1. publishRound requires rephrases to appear in depends_on; reopen propagates across rephrases; reverse impact flags siblings.
+  const base = tree([
+    node('a', {
+      question: '保留快捷按钮吗？',
+      input: 'single_choice',
+      options: [{ id: 'keep', label: '保留' }, { id: 'drop', label: '取消' }],
+      answer: { option_ids: ['keep'], text: '按钮干嘛用？' },
+      status: 'answered',
+      round: 1
+    }),
+    node('other', {
+      question: '无关根题',
+      input: 'text',
+      options: [],
+      answer: { option_ids: [], text: '确定' },
+      status: 'answered',
+      round: 1
+    })
+  ]);
+  assert.throws(
+    () =>
+      publishRound(base, {
+        round: 2,
+        expected_revision: 0,
+        nodes: [
+          node('orphan_rephrase', {
+            question: '只依赖 other 却换问 a',
+            input: 'single_choice',
+            options: [{ id: 'drop', label: '取消' }],
+            depends_on: ['other'],
+            rephrases: 'a',
+            round: 2
+          })
+        ]
+      }),
+    /rephrases must also appear in depends_on/
+  );
+
+  // Sibling `color` depends on `a` (answered in R2); R3 `refine_a` rephrases `a` -> `color` must become needs_review,
+  // and recommendations citing `a` become stale while /context exposes rephrases & superseded_by.
+  let cur = publishRound(base, {
+    round: 2,
+    expected_revision: 0,
+    nodes: [
+      node('color', {
+        question: '快捷按钮什么颜色？',
+        input: 'single_choice',
+        options: [{ id: 'blue', label: '蓝色' }, { id: 'gray', label: '灰色' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        recommendation: { option_ids: ['blue'], reason: '沿用保留按钮的设定', source_ids: ['a'] },
+        round: 2
+      })
+    ]
+  });
+  cur = submitRound(cur, {
+    round: 2,
+    expected_revision: cur.revision,
+    answers: [{ id: 'color', answer: { option_ids: ['blue'], text: '' } }]
+  });
+  assert.equal(recommendationView(cur, cur.nodes.find(n => n.id === 'color')).stale, false);
+
+  cur = publishRound(cur, {
+    round: 3,
+    expected_revision: cur.revision,
+    nodes: [
+      node('refine_a', {
+        question: '快捷按钮最后怎么处理？',
+        input: 'single_choice',
+        options: [{ id: 'keep', label: '保留' }, { id: 'drop', label: '取消' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        rephrases: 'a',
+        round: 3
+      })
+    ]
+  });
+  cur = submitRound(cur, {
+    round: 3,
+    expected_revision: cur.revision,
+    answers: [{ id: 'refine_a', answer: { option_ids: ['drop'], text: '' } }]
+  });
+  assert.equal(cur.nodes.find(n => n.id === 'color').status, 'needs_review');
+  assert.equal(recommendationView(cur, cur.nodes.find(n => n.id === 'color')).stale, true);
+  assert.deepEqual(recommendationView(cur, cur.nodes.find(n => n.id === 'color')).option_ids, []);
+
+  // Reopening `a` marks `refine_a` needs_review even if an old tree lacked `a` in `refine_a.depends_on`.
+  const legacyNoDep = structuredClone(cur);
+  legacyNoDep.nodes.find(n => n.id === 'color').status = 'answered';
+  legacyNoDep.nodes.find(n => n.id === 'refine_a').depends_on = ['other'];
+  legacyNoDep.nodes.find(n => n.id === 'refine_a').chapter_id = 'other';
+  const reopenedLegacy = reopenDecision(legacyNoDep, { id: 'a', expected_revision: legacyNoDep.revision });
+  assert.equal(reopenedLegacy.nodes.find(n => n.id === 'refine_a').status, 'needs_review');
+
+  const ctx = interviewContext(cur);
+  assert.deepEqual(ctx.decision_index.find(d => d.id === 'a').superseded_by, ['refine_a']);
+  assert.equal(ctx.recent_answers.find(d => d.id === 'refine_a').rephrases, 'a');
+
+  // 2. Same-round conflict (D + B both answered in R2): confirming B must still mark D needs_review.
+  let sameRoundTree = publishRound(base, {
+    round: 2,
+    expected_revision: 0,
+    nodes: [
+      node('d_same', {
+        question: '按钮颜色？',
+        input: 'single_choice',
+        options: [{ id: 'blue', label: '蓝色' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        round: 2
+      }),
+      node('b_same', {
+        question: '按钮最后保留吗？',
+        input: 'single_choice',
+        options: [{ id: 'drop', label: '取消' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        rephrases: 'a',
+        round: 2
+      })
+    ]
+  });
+  sameRoundTree = submitRound(sameRoundTree, {
+    round: 2,
+    expected_revision: sameRoundTree.revision,
+    answers: [
+      { id: 'd_same', answer: { option_ids: ['blue'], text: '' } },
+      { id: 'b_same', answer: { option_ids: ['drop'], text: '' } }
+    ]
+  });
+  assert.equal(sameRoundTree.nodes.find(n => n.id === 'd_same').status, 'needs_review');
+  assert.equal(sameRoundTree.nodes.find(n => n.id === 'b_same').status, 'answered');
+
+  // Reverting confirmed B to deferred via webpage flow (/reopen then /decision) must mark D needs_review on /reopen!
+  sameRoundTree = editDecision(sameRoundTree, {
+    id: 'd_same',
+    expected_revision: sameRoundTree.revision,
+    answer: { option_ids: ['blue'], text: '' }
+  });
+  assert.equal(sameRoundTree.nodes.find(n => n.id === 'd_same').status, 'answered');
+  const reopenedB = reopenDecision(sameRoundTree, {
+    id: 'b_same',
+    expected_revision: sameRoundTree.revision
+  });
+  assert.equal(reopenedB.nodes.find(n => n.id === 'd_same').status, 'needs_review');
+  const deferredAfterReopen = editDecision(reopenedB, {
+    id: 'b_same',
+    expected_revision: reopenedB.revision,
+    answer: { option_ids: [], text: '', deferred: true }
+  });
+  assert.equal(deferredAfterReopen.nodes.find(n => n.id === 'd_same').status, 'needs_review');
+
+  // Publishing a new follow-up C on a text-only intermediate B makes B in-flight and marks D needs_review.
+  let pubTree = publishRound(base, {
+    round: 2,
+    expected_revision: 0,
+    nodes: [
+      node('d_pub', {
+        question: '按钮样式？',
+        input: 'single_choice',
+        options: [{ id: 'flat', label: '扁平' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        round: 2
+      }),
+      node('b_pub', {
+        question: '解释按钮',
+        input: 'single_choice',
+        options: [{ id: 'drop', label: '取消' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        rephrases: 'a',
+        round: 2
+      })
+    ]
+  });
+  pubTree = submitRound(pubTree, {
+    round: 2,
+    expected_revision: pubTree.revision,
+    answers: [
+      { id: 'd_pub', answer: { option_ids: ['flat'], text: '' } },
+      { id: 'b_pub', answer: { option_ids: [], text: '还是没懂' } }
+    ]
+  });
+  pubTree = editDecision(pubTree, {
+    id: 'd_pub',
+    expected_revision: pubTree.revision,
+    answer: { option_ids: ['flat'], text: '' }
+  });
+  pubTree = publishRound(pubTree, {
+    round: 3,
+    expected_revision: pubTree.revision,
+    nodes: [
+      node('c_pub', {
+        question: '再解释按钮',
+        input: 'single_choice',
+        options: [{ id: 'drop', label: '取消' }],
+        depends_on: ['b_pub'],
+        chapter_id: 'a',
+        rephrases: 'b_pub',
+        round: 3
+      })
+    ]
+  });
+  assert.equal(pubTree.nodes.find(n => n.id === 'd_pub').status, 'needs_review');
+
+  // Unrelated replaced branch (A -> D replaced by E): confirming B (rephrases A) propagates through replaced D to E!
+  let twoBranch = publishRound(base, {
+    round: 2,
+    expected_revision: 0,
+    nodes: [
+      node('d_old', {
+        question: '按钮放哪边？',
+        input: 'single_choice',
+        options: [{ id: 'left', label: '左边' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        round: 2
+      })
+    ]
+  });
+  twoBranch = submitRound(twoBranch, {
+    round: 2,
+    expected_revision: twoBranch.revision,
+    answers: [{ id: 'd_old', answer: { option_ids: [], text: '不太懂' } }]
+  });
+  twoBranch = publishRound(twoBranch, {
+    round: 3,
+    expected_revision: twoBranch.revision,
+    nodes: [
+      node('e_live', {
+        question: '按钮放左还是放右？',
+        input: 'single_choice',
+        options: [{ id: 'left', label: '左边' }],
+        depends_on: ['d_old'],
+        chapter_id: 'a',
+        rephrases: 'd_old',
+        round: 3
+      })
+    ]
+  });
+  twoBranch = submitRound(twoBranch, {
+    round: 3,
+    expected_revision: twoBranch.revision,
+    answers: [{ id: 'e_live', answer: { option_ids: ['left'], text: '' } }]
+  });
+  twoBranch = publishRound(twoBranch, {
+    round: 4,
+    expected_revision: twoBranch.revision,
+    nodes: [
+      node('b_cancel', {
+        question: '按钮干脆取消？',
+        input: 'single_choice',
+        options: [{ id: 'drop', label: '取消' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        rephrases: 'a',
+        round: 4
+      })
+    ]
+  });
+  twoBranch = submitRound(twoBranch, {
+    round: 4,
+    expected_revision: twoBranch.revision,
+    answers: [{ id: 'b_cancel', answer: { option_ids: ['drop'], text: '' } }]
+  });
+  assert.equal(twoBranch.nodes.find(n => n.id === 'd_old').status, 'answered');
+  assert.equal(twoBranch.nodes.find(n => n.id === 'e_live').status, 'needs_review');
+
+  // Same-round unrelated F.rephrases=E (deferred) must NOT shield E when B.rephrases=A confirms!
+  let twoBranchSame = publishRound(base, {
+    round: 2,
+    expected_revision: 0,
+    nodes: [
+      node('d_old', {
+        question: '按钮放哪边？',
+        input: 'single_choice',
+        options: [{ id: 'left', label: '左边' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        round: 2
+      })
+    ]
+  });
+  twoBranchSame = submitRound(twoBranchSame, {
+    round: 2,
+    expected_revision: twoBranchSame.revision,
+    answers: [{ id: 'd_old', answer: { option_ids: [], text: '不太懂' } }]
+  });
+  twoBranchSame = publishRound(twoBranchSame, {
+    round: 3,
+    expected_revision: twoBranchSame.revision,
+    nodes: [
+      node('e_live', {
+        question: '按钮放左还是放右？',
+        input: 'single_choice',
+        options: [{ id: 'left', label: '左边' }],
+        depends_on: ['d_old'],
+        chapter_id: 'a',
+        rephrases: 'd_old',
+        round: 3
+      })
+    ]
+  });
+  twoBranchSame = submitRound(twoBranchSame, {
+    round: 3,
+    expected_revision: twoBranchSame.revision,
+    answers: [{ id: 'e_live', answer: { option_ids: ['left'], text: '左边具体放哪？' } }]
+  });
+  twoBranchSame = publishRound(twoBranchSame, {
+    round: 4,
+    expected_revision: twoBranchSame.revision,
+    nodes: [
+      node('b_cancel', {
+        question: '按钮干脆取消？',
+        input: 'single_choice',
+        options: [{ id: 'drop', label: '取消' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        rephrases: 'a',
+        round: 4
+      }),
+      node('f_defer', {
+        question: '左边顶部还是底部？',
+        input: 'single_choice',
+        options: [{ id: 'top', label: '顶部' }],
+        depends_on: ['e_live'],
+        chapter_id: 'a',
+        rephrases: 'e_live',
+        round: 4
+      })
+    ]
+  });
+  twoBranchSame = submitRound(twoBranchSame, {
+    round: 4,
+    expected_revision: twoBranchSame.revision,
+    answers: [
+      { id: 'b_cancel', answer: { option_ids: ['drop'], text: '' } },
+      { id: 'f_defer', answer: { option_ids: [], text: '', deferred: true } }
+    ]
+  });
+  assert.equal(twoBranchSame.nodes.find(n => n.id === 'e_live').status, 'needs_review');
+  assert.equal(twoBranchSame.nodes.find(n => n.id === 'f_defer').status, 'needs_review');
+
+  // Diamond graph: D depends on A; B (rephrases A) depends on A and D; C (rephrases B) confirms ->
+  // D becomes needs_review, while B and newly submitted C remain answered.
+  let diamond = publishRound(base, {
+    round: 2,
+    expected_revision: 0,
+    nodes: [
+      node('d', {
+        question: '按钮样式？',
+        input: 'single_choice',
+        options: [{ id: 'flat', label: '扁平' }],
+        depends_on: ['a'],
+        chapter_id: 'a',
+        round: 2
+      })
+    ]
+  });
+  diamond = submitRound(diamond, {
+    round: 2,
+    expected_revision: diamond.revision,
+    answers: [{ id: 'd', answer: { option_ids: ['flat'], text: '' } }]
+  });
+  diamond = publishRound(diamond, {
+    round: 3,
+    expected_revision: diamond.revision,
+    nodes: [
+      node('b', {
+        question: '过渡追问 B',
+        input: 'single_choice',
+        options: [{ id: 'drop', label: '取消' }],
+        depends_on: ['a', 'd'],
+        chapter_id: 'a',
+        rephrases: 'a',
+        round: 3
+      })
+    ]
+  });
+  diamond = submitRound(diamond, {
+    round: 3,
+    expected_revision: diamond.revision,
+    answers: [{ id: 'b', answer: { option_ids: [], text: '还是没懂' } }]
+  });
+  // Answering b changes a's effective resolution, so d is marked needs_review; user reconfirms d before round 4.
+  assert.equal(diamond.nodes.find(n => n.id === 'd').status, 'needs_review');
+  diamond = editDecision(diamond, {
+    id: 'd',
+    expected_revision: diamond.revision,
+    answer: { option_ids: ['flat'], text: '' }
+  });
+  diamond = publishRound(diamond, {
+    round: 4,
+    expected_revision: diamond.revision,
+    nodes: [
+      node('c', {
+        question: '最终追问 C',
+        input: 'single_choice',
+        options: [{ id: 'drop', label: '取消' }],
+        depends_on: ['b'],
+        chapter_id: 'a',
+        rephrases: 'b',
+        round: 4
+      })
+    ]
+  });
+  diamond = submitRound(diamond, {
+    round: 4,
+    expected_revision: diamond.revision,
+    answers: [{ id: 'c', answer: { option_ids: ['drop'], text: '' } }]
+  });
+  assert.equal(diamond.nodes.find(n => n.id === 'd').status, 'needs_review');
+  assert.equal(diamond.nodes.find(n => n.id === 'b').status, 'answered');
+  assert.equal(diamond.nodes.find(n => n.id === 'c').status, 'answered');
+
+  // 3. In-flight intermediate (A -> B text-only -> C deferred via request-plan):
+  // A must NOT cite B as settled, AND B must NOT leak into confirmed decisions.
+  const inflight = tree([
+    node('a', {
+      question: 'A 题',
+      input: 'single_choice',
+      options: [{ id: 'x', label: '选 X' }],
+      answer: { option_ids: ['x'], text: 'X 是啥？' },
+      status: 'answered',
+      round: 1
+    }),
+    node('b', {
+      question: 'B 解释',
+      input: 'single_choice',
+      options: [{ id: 'x', label: '选 X' }],
+      answer: { option_ids: [], text: '我还是没懂' },
+      depends_on: ['a'],
+      rephrases: 'a',
+      status: 'answered',
+      round: 2
+    }),
+    node('c', {
+      question: 'C 再解释',
+      input: 'single_choice',
+      options: [{ id: 'x', label: '选 X' }],
+      answer: { option_ids: [], text: '', deferred: true },
+      depends_on: ['b'],
+      rephrases: 'b',
+      status: 'answered',
+      round: 3
+    })
+  ]);
+  inflight.current_round = 3;
+  assert.equal(supersededBy(inflight.nodes).has('a'), false);
+  assert.equal(inFlightQuestionIds(inflight.nodes).has('b'), true);
+  assert.equal(expectedDecisionsForTree(inflight).has('decided-b'), false);
+
+  // 4. Branching refinements on the same parent: exact order and followupNote text are independent of publish array order.
+  const branchNodes = order => [
+    node('a', {
+      question: '原题 A',
+      input: 'single_choice',
+      options: [{ id: 'x', label: '原选' }],
+      answer: { option_ids: ['x'], text: '两个细节没懂' },
+      status: 'answered',
+      round: 1
+    }),
+    ...order.map(([id, question]) =>
+      node(id, {
+        question,
+        input: 'single_choice',
+        options: [{ id: 'ok', label: '定下' }],
+        answer: { option_ids: ['ok'], text: '' },
+        depends_on: ['a'],
+        rephrases: 'a',
+        status: 'answered',
+        round: 2
+      })
+    )
+  ];
+  const order1 = supersededBy(branchNodes([['b1', '细节一'], ['b2', '细节二']])).get('a');
+  const order2 = supersededBy(branchNodes([['b2', '细节二'], ['b1', '细节一']])).get('a');
+  assert.deepEqual(order1.map(n => n.id), ['b1', 'b2']);
+  assert.deepEqual(order2.map(n => n.id), ['b1', 'b2']);
+  assert.equal(followupNote(order1), followupNote(order2));
+
+  // 5. Historical compatibility (single-hop AND multi-hop A -> B(clean option-only) -> C):
+  // Dead edge B -> C stops traversal at B so A points to B (never C), and recommendations citing [A, B] stay fresh.
+  const hist = tree([
+    node('a', {
+      question: '历史题 A',
+      input: 'single_choice',
+      options: [{ id: 'x', label: '选 X' }],
+      answer: { option_ids: ['x'], text: '' },
+      status: 'answered',
+      round: 1
+    }),
+    node('b', {
+      question: '历史换问 B',
+      input: 'single_choice',
+      options: [{ id: 'y', label: '选 Y' }],
+      answer: { option_ids: ['y'], text: '' },
+      depends_on: ['a'],
+      rephrases: 'a',
+      status: 'answered',
+      round: 2
+    })
+  ]);
+  hist.current_round = 2;
+  assert.equal(supersededBy(hist.nodes).has('a'), false);
+
+  const multiHop = tree([
+    node('a', {
+      question: 'A 题',
+      input: 'single_choice',
+      options: [{ id: 'x', label: '选 X' }],
+      answer: { option_ids: ['x'], text: '问一下' },
+      status: 'answered',
+      round: 1
+    }),
+    node('b', {
+      question: 'B 题（已改回纯选项）',
+      input: 'single_choice',
+      options: [{ id: 'y', label: '选 Y' }],
+      answer: { option_ids: ['y'], text: '' },
+      depends_on: ['a'],
+      rephrases: 'a',
+      status: 'answered',
+      round: 2
+    }),
+    node('c', {
+      question: 'C 题（历史失效边）',
+      input: 'single_choice',
+      options: [{ id: 'z', label: '选 Z' }],
+      answer: { option_ids: ['z'], text: '' },
+      depends_on: ['b'],
+      rephrases: 'b',
+      status: 'answered',
+      round: 3
+    }),
+    node('d', {
+      question: '基于 A 和 B 的新推荐题',
+      input: 'single_choice',
+      options: [{ id: 'ok', label: '好' }],
+      depends_on: ['a', 'b'],
+      recommendation: { option_ids: ['ok'], reason: '结合 A 与 B', source_ids: ['a', 'b'] },
+      status: 'pending',
+      round: 4
+    })
+  ]);
+  multiHop.current_round = 4;
+  multiHop.nodes[3].recommendation.source_digest = recommendationDigest(multiHop, ['a', 'b']);
+  assert.deepEqual(supersededBy(multiHop.nodes).get('a')?.map(n => n.id), ['b']);
+  assert.equal(supersededBy(multiHop.nodes).has('b'), false);
+  assert.deepEqual(interviewContext(multiHop).decision_index.find(x => x.id === 'a').superseded_by, ['b']);
+  assert.equal(recommendationView(multiHop, multiHop.nodes[3]).stale, false);
+
+  // Replaced text-only/unclear A paired with its confirmed replacement B in source_ids must also stay fresh (stale: false).
+  const replacedFresh = structuredClone(multiHop);
+  replacedFresh.nodes[0].answer = { option_ids: [], text: '不太懂' };
+  replacedFresh.nodes[3].recommendation.source_digest = recommendationDigest(replacedFresh, ['a', 'b']);
+  assert.equal(recommendationView(replacedFresh, replacedFresh.nodes[3]).stale, false);
+
+  // Legacy 737d3a4-style HTMLs (including option+text edited A + B AND cross-chapter unclear->deferred without A anchor) pass validateDocument.
+  const legacyFrozen = structuredClone(hist);
+  legacyFrozen.status = 'complete';
+  const legacyDir = mkdtempSync(join(tmpdir(), 'grow-legacy-737-'));
+  try {
+    const legacyHtml = join(legacyDir, 'task.html');
+    const anchorA = chapters(legacyFrozen)[0].anchor;
+    writeFileSync(
+      legacyHtml,
+      `<main data-task-record data-revision="r1" data-source-session="${legacyFrozen.session_id}" data-source-revision="0" data-source-digest="${fingerprint(legacyFrozen)}"><section id="design-view"><article id="${anchorA}"><details class="interview"><div class="interview-answers"><section data-source-node="a"><p>旧版原话</p></section></div></details></article><p id="R1" data-kind="requirement">需求</p></section><section id="plan-view"><p id="W1" data-kind="work">开发</p></section><section id="acceptance-view"><p id="AC1" data-kind="criterion">验收</p></section></main>`,
+      'utf8'
+    );
+    assert.doesNotThrow(() => validateDocument(legacyHtml, legacyFrozen));
+
+    // Legacy 737d3a4 case B: A edited to option+text + B reconfirmed, no decision IDs in old HTML.
+    const legacyOptText = structuredClone(legacyFrozen);
+    legacyOptText.nodes[0].answer = { option_ids: ['x'], text: '历史补充' };
+    const legacyOptHtml = join(legacyDir, 'task-opt.html');
+    writeFileSync(
+      legacyOptHtml,
+      `<main data-task-record data-revision="r1" data-source-session="${legacyOptText.session_id}" data-source-revision="0" data-source-digest="${fingerprint(legacyOptText)}"><section id="design-view"><article id="${anchorA}"><details class="interview"><div class="interview-answers"><section data-source-node="a"><p>旧版原话</p></section></div></details></article><p id="R1" data-kind="requirement">需求</p></section><section id="plan-view"><p id="W1" data-kind="work">开发</p></section><section id="acceptance-view"><p id="AC1" data-kind="criterion">验收</p></section></main>`,
+      'utf8'
+    );
+    assert.doesNotThrow(() => validateDocument(legacyOptHtml, legacyOptText));
+
+    // Legacy 737d3a4 case C: cross-chapter unclear->deferred old HTML containing only chapter X (no moved_to chapter A),
+    // even when prose code examples or HTML comments mention `data-kind="decision"` or `data-decision-contract="v2"`.
+    const legacyCross = tree([
+      node('a', { question: '根 A', input: 'single_choice', options: [{ id: 'x', label: 'X' }], answer: { option_ids: [], text: '不懂', unclear: true }, chapter_id: 'a', status: 'answered', round: 1 }),
+      node('x', { question: '根 X', input: 'text', options: [], answer: { option_ids: [], text: '确定 X' }, chapter_id: 'x', status: 'answered', round: 1 }),
+      node('b', { question: '并入 X', input: 'single_choice', options: [{ id: 'ok', label: '好' }], answer: { option_ids: [], text: '补充原话', deferred: true }, depends_on: ['a', 'x'], rephrases: 'a', chapter_id: 'x', status: 'answered', round: 2 })
+    ]);
+    legacyCross.current_round = 2;
+    legacyCross.status = 'complete';
+    const anchorX = chapters(legacyCross).find(c => c.id === 'x').anchor;
+    const legacyCrossHtml = join(legacyDir, 'task-cross.html');
+    writeFileSync(
+      legacyCrossHtml,
+      `<main data-task-record data-revision="r1" data-source-session="${legacyCross.session_id}" data-source-revision="0" data-source-digest="${fingerprint(legacyCross)}"><!-- data-decision-contract="v2" --><section id="design-view"><article id="${anchorX}"><p>示例：<code>&lt;section data-kind="decision"&gt;</code></p><details class="interview"><div class="interview-answers"><section data-source-node="x"><p>旧版 X</p></section></div></details></article><p id="R1" data-kind="requirement">需求</p></section><section id="plan-view"><p id="W1" data-kind="work">开发</p></section><section id="acceptance-view"><p id="AC1" data-kind="criterion">验收</p></section></main>`,
+      'utf8'
+    );
+    assert.doesNotThrow(() => validateDocument(legacyCrossHtml, legacyCross));
+
+    // Modern v2 document with deferred-only rephrase must reject stripping `<details class="interview">` (preserving verbatim note).
+    const deferredOnly = tree([
+      node('a', { question: '根 A', input: 'single_choice', options: [{ id: 'x', label: 'X' }], answer: { option_ids: [], text: '不懂', unclear: true }, chapter_id: 'a', status: 'answered', round: 1 }),
+      node('b', { question: '换问 A', input: 'single_choice', options: [{ id: 'x', label: 'X' }], answer: { option_ids: [], text: '保留这段待定补充', deferred: true }, depends_on: ['a'], rephrases: 'a', chapter_id: 'a', status: 'answered', round: 2 })
+    ]);
+    deferredOnly.current_round = 2;
+    deferredOnly.status = 'complete';
+    const defAnchor = chapters(deferredOnly)[0].anchor;
+    const defHtml = join(legacyDir, 'task-def-stripped.html');
+    writeFileSync(
+      defHtml,
+      `<main data-source-session="${deferredOnly.session_id}" data-source-revision="0" data-source-digest="${fingerprint(deferredOnly)}" data-decision-contract="v2" data-task-record data-revision="r1"><section id="design-view"><article id="${defAnchor}"><div class="writer-explanation"><p>只留说明，删掉访谈原话</p></div></article><p id="R1" data-kind="requirement">需求</p></section><section id="plan-view"><p id="W1" data-kind="work">开发</p></section><section id="acceptance-view"><p id="AC1" data-kind="criterion">验收</p></section></main>`,
+      'utf8'
+    );
+    assert.throws(() => validateDocument(defHtml, deferredOnly), /b: missing frozen interview answer/);
+  } finally {
+    rmSync(legacyDir, { recursive: true, force: true });
+  }
+
+  // 6. Cross-chapter replacement keeps root A's chapter anchor and /context chapter_id (both confirmed AND unclear->deferred).
+  const cross = tree([
+    node('a', {
+      question: '根题 A',
+      input: 'single_choice',
+      options: [{ id: 'x', label: '选 X' }],
+      answer: { option_ids: [], text: '没看懂' },
+      chapter_id: 'a',
+      status: 'answered',
+      round: 1
+    }),
+    node('x', {
+      question: '根题 X',
+      input: 'text',
+      options: [],
+      answer: { option_ids: [], text: '确定 X' },
+      chapter_id: 'x',
+      status: 'answered',
+      round: 1
+    }),
+    node('b', {
+      question: '并入 X 重问 A',
+      input: 'single_choice',
+      options: [{ id: 'ok', label: '定下' }],
+      answer: { option_ids: ['ok'], text: '' },
+      depends_on: ['a', 'x'],
+      rephrases: 'a',
+      chapter_id: 'x',
+      status: 'answered',
+      round: 2
+    })
+  ]);
+  cross.current_round = 2;
+  cross.status = 'complete';
+  const chs = chapters(cross);
+  assert.deepEqual(chs.map(c => c.id), ['a', 'x']);
+  assert.equal(chs[0].nodes.length, 0);
+  assert.deepEqual(chs[0].moved_to.map(m => m.id), ['x']);
+  assert.equal(chapterIdsByNode(cross).get('a'), 'a');
+  assert.equal(interviewContext(cross).decision_index.find(d => d.id === 'a').chapter_id, 'a');
+
+  const crossDeferred = structuredClone(cross);
+  crossDeferred.nodes[0].answer = { option_ids: [], text: '没看懂', unclear: true };
+  crossDeferred.nodes[2].answer = { option_ids: [], text: '', deferred: true };
+  const chsDef = chapters(crossDeferred);
+  assert.deepEqual(chsDef.map(c => c.id), ['a', 'x']);
+  assert.deepEqual(chsDef[0].moved_to.map(m => m.id), ['x']);
 });
 
 test('AC6 a half-answered v0.2 v2 tree resumes, saves and generates a validated document', async t => {

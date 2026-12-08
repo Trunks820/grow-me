@@ -1,7 +1,16 @@
 import { createDecisionTree } from './tree.mjs';
 import { chapters, displayAnswer } from './topics.mjs';
 import { publicError, assistantConnection } from './presentation.mjs';
-import { isDeferred, isUnclear, isUnresolved, replacedQuestionIds, selectionValid } from './answers.mjs';
+import {
+  canRephrase,
+  isDeferred,
+  isReplaceableOnRephrase,
+  isUnclear,
+  isUnresolved,
+  replacedQuestionIds,
+  selectionValid,
+  supersededBy
+} from './answers.mjs';
 
 const card = document.querySelector('#card'),
   dialog = document.querySelector('#node-dialog'),
@@ -135,8 +144,13 @@ document.querySelector('#tree-bud').innerHTML =
 <path d="M0 5 C-5 3 -6 -1 -5 -4 C-2 -4 0 0 0 5Z" fill="#c9b78d" stroke="#8e7e5e" stroke-width=".7"/>
 <path d="M0 5 C5 3 6 -1 5 -4 C2 -4 0 0 0 5Z" fill="#e4d3ae" stroke="#8e7e5e" stroke-width=".7"/>
 <path d="M-3 4 Q0 7 3 4" fill="none" stroke="#898261" stroke-width=".8"/></g>`;
-const ready = n =>
-  n.depends_on.every(id => state.nodes.find(n => n.id === id)?.status === 'answered');
+const ready = n => {
+  const prereqs =
+    n.rephrases && !n.depends_on.includes(n.rephrases)
+      ? [...n.depends_on, n.rephrases]
+      : n.depends_on;
+  return prereqs.every(id => state.nodes.find(p => p.id === id)?.status === 'answered');
+};
 const valid = (n, a) => ready(n) && selectionValid(n, a);
 const openQuestions = () =>
   state.nodes.filter(n => n.round === state.current_round && n.status === 'pending');
@@ -367,7 +381,10 @@ async function post(path, body) {
 async function act(action) {
   if (busy) return false;
   busy = true;
-  document.querySelectorAll('#card button,#node-dialog button').forEach(b => (b.disabled = true));
+  noteBusy = true;
+  document
+    .querySelectorAll('#card button,#node-dialog button,#node-dialog input,#node-dialog textarea')
+    .forEach(b => (b.disabled = true));
   try {
     await action();
     message('');
@@ -1337,6 +1354,9 @@ function renderNote() {
     reason.append(el('summary', '为什么问这个'), el('p', n.rationale));
     details.append(reason);
   }
+  const rephraseTarget = n.rephrases
+    ? state.nodes.find(p => p.id === n.rephrases && p.answer)
+    : null;
   const previous =
     state.nodes.find(
       p => p.id === lastAnsweredId && p.id !== n.id && (drafts.has(p.id) || p.status === 'answered')
@@ -1345,7 +1365,7 @@ function renderNote() {
       .map(id => state.nodes.find(n => n.id === id))
       .filter(n => n?.answer)
       .sort((a, b) => b.round - a.round)[0];
-  if (previous) {
+  if (previous && previous.id !== rephraseTarget?.id) {
     const text = displayAnswer(previous, drafts.get(previous.id) ?? previous.answer),
       aside = el('details', undefined, 'previous-answer'),
       summary = el('summary');
@@ -1354,14 +1374,66 @@ function renderNote() {
     details.append(aside);
   }
   if (details.childElementCount) body.append(details);
+  if (rephraseTarget) {
+    const rawNote = rephraseTarget.answer.text.trim().replace(/\s+/g, ' '),
+      excerpt = rawNote.length > 44 ? rawNote.slice(0, 44) + '…' : rawNote,
+      currentAnswer = drafts.get(n.id) ?? n.answer,
+      replaced = replacedQuestionIds(state.nodes),
+      superseded = supersededBy(state.nodes);
+    let notice;
+    if (noteMode === 'edit') {
+      if (isUnclear(rephraseTarget.answer)) {
+        notice = `换个说法重问第 ${rephraseTarget.round} 轮那题${excerpt ? `：「${excerpt}」` : ''}。`;
+      } else if (isReplaceableOnRephrase(rephraseTarget)) {
+        notice = `这题定下后，会替换你第 ${rephraseTarget.round} 轮那句：「${excerpt}」`;
+      } else if (canRephrase(rephraseTarget)) {
+        notice = `接着你第 ${rephraseTarget.round} 轮那题细化，这题定下后原选保留，冲突处以这题为准${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+      } else {
+        notice = `接续自第 ${rephraseTarget.round} 轮那题${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+      }
+    } else if (n.status === 'needs_review') {
+      notice = `待复核 · 尚未确认是否替代第 ${rephraseTarget.round} 轮那题${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+    } else if (isDeferred(currentAnswer)) {
+      notice =
+        !drafts.has(n.id) && replaced.has(rephraseTarget.id)
+          ? `待定 · 已承接第 ${rephraseTarget.round} 轮那题，将列入「还没定的」${excerpt ? `（原句：「${excerpt}」）` : ''}。`
+          : `待定 · 尚未替代第 ${rephraseTarget.round} 轮那题${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+    } else if (isUnclear(currentAnswer)) {
+      notice =
+        !drafts.has(n.id) && replaced.has(rephraseTarget.id)
+          ? `仍没看懂 · 已承接第 ${rephraseTarget.round} 轮那题，等待下一轮换问${excerpt ? `（原句：「${excerpt}」）` : ''}。`
+          : `仍没看懂 · 尚未替代第 ${rephraseTarget.round} 轮那题${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+    } else if (drafts.has(n.id)) {
+      notice = isReplaceableOnRephrase(rephraseTarget)
+        ? `本轮提交后，会替换你第 ${rephraseTarget.round} 轮那句${excerpt ? `：「${excerpt}」` : ''}。`
+        : canRephrase(rephraseTarget)
+          ? `本轮提交后，第 ${rephraseTarget.round} 轮原选保留，冲突处以这题为准${excerpt ? `（原句：「${excerpt}」）` : ''}。`
+          : `接续自第 ${rephraseTarget.round} 轮那题${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+    } else if (replaced.has(rephraseTarget.id)) {
+      notice = `已替换第 ${rephraseTarget.round} 轮那句${excerpt ? `：「${excerpt}」` : ''}。`;
+    } else if (superseded.get(rephraseTarget.id)?.some(t => t.id === n.id)) {
+      notice = `接续第 ${rephraseTarget.round} 轮那题细化，原选保留，冲突处以本题为准${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+    } else {
+      notice = `接续自第 ${rephraseTarget.round} 轮那题${excerpt ? `（原句：「${excerpt}」）` : ''}。`;
+    }
+    body.append(el('p', notice, 'rephrase-notice'));
+  }
   if (n.status === 'needs_review')
     body.append(el('p', '上游或本题有改动，这个回答需要再确认。', 'review-note'));
   if (noteMode === 'edit') inputs(n, body);
   else {
     const answer = drafts.get(n.id) ?? n.answer,
-      label = replacedQuestionIds(state.nodes).has(n.id) ? '已换个说法'
-        : isUnclear(answer) ? '没看懂'
-          : isDeferred(answer) ? '待定' : '已确认';
+      superseded = supersededBy(state.nodes).get(n.id),
+      rounds = superseded?.length ? [...new Set(superseded.map(t => t.round))].join('、') : '',
+      label = replacedQuestionIds(state.nodes).has(n.id)
+        ? '已换个说法'
+        : rounds
+          ? `第 ${rounds} 轮已追问定案`
+          : isUnclear(answer)
+            ? '没看懂'
+            : isDeferred(answer)
+              ? '待定'
+              : '已确认';
     body.append(el('p', displayAnswer(n, answer) || '尚未回答。', 'answer'));
     body.append(
       el(
@@ -1980,7 +2052,11 @@ async function refresh(force = false) {
     do {
       count = invalidated.size;
       for (const n of next.nodes)
-        if (n.depends_on.some(id => invalidated.has(id))) invalidated.add(n.id);
+        if (
+          n.depends_on.some(id => invalidated.has(id)) ||
+          (n.rephrases && invalidated.has(n.rephrases))
+        )
+          invalidated.add(n.id);
     } while (count !== invalidated.size);
     for (const n of next.nodes)
       if (n.status === 'answered' || invalidated.has(n.id)) {

@@ -1,4 +1,4 @@
-import { isDeferred, isUnclear, replacedQuestionIds } from './answers.mjs';
+import { activeRephraseTerminals, isDeferred, isUnclear, replacedQuestionIds } from './answers.mjs';
 
 // Read-only projections shared by the renderer and document bridge.
 export function primaryGraph(tree) {
@@ -27,11 +27,15 @@ export const chapterAnchor = id =>
   Array.from({ length: id.length }, (_, i) => id.charCodeAt(i).toString(16).padStart(4, '0')).join(
     ''
   );
-export function chapters(tree) {
+export function chapterIdsByNode(tree) {
   const explicit = node => (tree.schema_version === 2 ? node.chapter_id : undefined);
   const fallback = tree.nodes.some(node => explicit(node) === undefined)
     ? new Map(primaryGraph(tree).map(e => [e.node.id, e.rootId]))
     : null;
+  return new Map(tree.nodes.map(node => [node.id, explicit(node) ?? fallback.get(node.id)]));
+}
+export function chapters(tree) {
+  const chapterOf = chapterIdsByNode(tree);
   const frozen = tree.status === 'complete',
     replaced = frozen ? replacedQuestionIds(tree.nodes) : new Set(),
     members = tree.nodes.filter(node => !replaced.has(node.id)).map(node => {
@@ -40,15 +44,43 @@ export function chapters(tree) {
       const { option_ids, text } = node.answer;
       return { ...node, answer: { option_ids, text, deferred: true } };
     });
-  return tree.nodes
-    .filter(node => node.depends_on.length === 0)
-    .map(root => ({
-      id: root.id,
-      anchor: chapterAnchor(root.id),
-      title: root.question,
-      nodes: members.filter(node => (explicit(node) ?? fallback.get(node.id)) === root.id)
-    }))
-    .filter(chapter => chapter.nodes.length);
+  const roots = tree.nodes.filter(node => node.depends_on.length === 0);
+  const rootById = new Map(roots.map(r => [r.id, r]));
+  return roots
+    .map(root => {
+      const nodes = members.filter(node => chapterOf.get(node.id) === root.id);
+      if (nodes.length) {
+        return {
+          id: root.id,
+          anchor: chapterAnchor(root.id),
+          title: root.question,
+          nodes
+        };
+      }
+      // Keep the root chapter & fruit anchor when cross-chapter rephrases replaced every node in this root
+      // (whether the destination follow-up was confirmed or deferred).
+      const movedIds = [
+        ...new Set(
+          tree.nodes
+            .filter(node => chapterOf.get(node.id) === root.id && replaced.has(node.id))
+            .flatMap(node => activeRephraseTerminals(tree.nodes, node.id).map(t => chapterOf.get(t.id)))
+            .filter(id => id && id !== root.id && rootById.has(id))
+        )
+      ];
+      if (!movedIds.length) return null;
+      return {
+        id: root.id,
+        anchor: chapterAnchor(root.id),
+        title: root.question,
+        nodes: [],
+        moved_to: movedIds.map(id => ({
+          id,
+          anchor: chapterAnchor(id),
+          title: rootById.get(id).question
+        }))
+      };
+    })
+    .filter(Boolean);
 }
 export function answerText(node, answer = node.answer) {
   return !answer

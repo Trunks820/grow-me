@@ -976,6 +976,18 @@ main:has(#card[data-scene='questions']) {
   line-height: 1.7;
   color: #7a5a24;
 }
+.rephrase-notice {
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--wash);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
 
 /* Round summary */
 #node-dialog[data-mode='summary'] #node-question {

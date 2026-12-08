@@ -1,12 +1,12 @@
 import { isMain } from './entry.mjs';
 import { readFileSync, writeFileSync, readdirSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import { decisionText, isDeferred, isUnresolved } from '../assets/answers.mjs';
+import { isDeferred } from '../assets/answers.mjs';
 import { chapterAnchor } from '../assets/topics.mjs';
 import { validateDocument } from './document.mjs';
-import { normalizeTaskSpace, readTaskHtml } from './read-task.mjs';
-import { decisionId } from './render-chapter.mjs';
-import { taskDefinitions, validateTask } from './validate-task.mjs';
+import { readTaskHtml } from './read-task.mjs';
+import { expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
+import { hasHtmlDecisionContract, taskDefinitions, validateTask } from './validate-task.mjs';
 
 const escape = value =>
   String(value ?? '')
@@ -24,20 +24,7 @@ const frozenQuestions = tree =>
 const questionId = id =>
   /^[a-z\d_-]+$/i.test(id) ? 'deferred-' + id : 'deferred~' + chapterAnchor(id);
 // Confirmed answers as the chapter transcript shows them, keyed by their decision ID.
-const frozenDecisions = tree =>
-  new Map(
-    (tree?.nodes ?? [])
-      .filter(node => node.answer && !isUnresolved(node.answer))
-      .map(node => {
-        const labels = node.answer.option_ids.map(id =>
-          normalizeTaskSpace(node.options.find(option => option.id === id).label)
-        );
-        return [
-          decisionId(node.id),
-          { question: normalizeTaskSpace(node.question), decision: decisionText(labels, node.answer.text) }
-        ];
-      })
-  );
+const frozenDecisions = tree => expectedDecisionsForTree(tree);
 const questionOrigins = { user: '你提的', suggestion: 'AI 的建议', deferred: '待定的题' };
 
 function pendingQuestions(status, chapterParts, tree, design) {
@@ -189,7 +176,10 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
     /\{\{([A-Z]+)\}\}/g,
     (_, key) => values[key] ?? ''
   );
-  const attrs = ` data-source-session="${escape(status.source.session_id)}" data-source-revision="${status.source.revision}" data-source-digest="${escape(status.source.digest)}" data-source-job="${escape(status.job_id)}"${preview ? ' data-generating="true"' : ''}`;
+  const hasModernDecisions =
+    chapters.some(({ part }) => hasHtmlDecisionContract(part?.html ?? '')) ||
+    Boolean(tree?.nodes?.some(n => n.rephrases));
+  const attrs = ` data-source-session="${escape(status.source.session_id)}" data-source-revision="${status.source.revision}" data-source-digest="${escape(status.source.digest)}" data-source-job="${escape(status.job_id)}"${hasModernDecisions ? ' data-decision-contract="v2"' : ''}${preview ? ' data-generating="true"' : ''}`;
   html = html.replace('<main data-task-record', '<main' + attrs + ' data-task-record');
   if (preview) {
     // Pending references are visibly pending anchors, never pretend requirement/acceptance entries.
@@ -208,14 +198,19 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
 
 function validateHandoff(file, tree, jobId) {
   validateDocument(file, tree, jobId);
+  const html = readTaskHtml(file);
   const expectedQuestions = [...frozenQuestions(tree)].map(([id, question]) => [
     questionId(id),
     question
   ]);
-  const report = validateTask(readTaskHtml(file), {
+  const expectedDecisions = frozenDecisions(tree);
+  const hasDecisionContract = hasHtmlDecisionContract(html);
+  const report = validateTask(html, {
     handoff: true,
     expectedQuestions,
-    expectedDecisions: frozenDecisions(tree)
+    expectedDecisions,
+    requiredDecisionIds: hasDecisionContract ? new Set(expectedDecisions.keys()) : new Set(),
+    requiredSourceNodes: hasDecisionContract ? expectedSourceNodesForTree(tree) : null
   });
   if (!report.valid) throw Error(report.errors.join('；'));
   return {

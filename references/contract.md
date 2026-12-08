@@ -23,7 +23,7 @@ Root status is `active` or `complete`. Node status is `pending` (待答), `answe
 
 Every v2 initial/follow-up question has a nonblank `rationale` explaining the decision it controls. No generated default reason is inserted by the service. Recommendations are optional `recommendation: {option_ids, reason, source_ids, source_digest?}`. IDs must belong to this question; source_ids must name earlier submitted answers. Sources need not become depends_on links or change tree shape.
 
-收到 `unclear: true` 后，下一轮必须把还没换问的题用更好懂的话再问一遍。有补充就照着补充解释，保留原来要决定的事。给新题一个新 ID，并填 `rephrases: "<旧题 id>"`。同一句题目不能原样再问。用户选择先出方案时按保存流程走。发布时，`rephrases` 必须指向之前存在且标为 `unclear: true` 的题。这个字段记录新题从哪道题换问而来。新题可以沿用旧题所属的章节。
+收到 `unclear: true`，或用户在选择题补充框里反问、拿不准、说没看懂时，下一轮解释清楚后再问一遍，保留原来要决定的事。给新题一个新 ID，填 `rephrases: "<旧题 id>"`，并把该旧题 ID 一并列入 `depends_on`。同一句题目不能原样再问；不得对用户已明确拍板的自写决定滥用 `rephrases`。用户选择先出方案时按保存流程走。发布时，`rephrases` 必须指向之前存在且标为 `unclear: true` 的题，或用户写了补充文字的非待定选择题。这个字段记录新题从哪道题换问/追问而来：若旧题标为 `unclear: true`（即使带暂选）或未勾选项只写了字，新题经用户确认后替换旧句；若旧题为普通确认且勾过选项，旧决定保留原样，由渲染与校验代码注明冲突处以追问定案为准并在任务包里自动带出对应定案。新题可以沿用旧题所属的章节。
 
 出题时给每个选项配一句用户选中后麻薯说的话，写在选项的 `reply`。文本题和多选题可以在题目上写一句通用的 `reply`。像朋友接话，25 字左右（1–40 字），别复述选项，别写成用户已经作出的承诺。字段可省略，已有文件可以直接用。`reply` 不计入 `source_digest`。
 
@@ -58,7 +58,7 @@ Use **仍然有效** to keep a confirmed answer, **仍待定** to keep a deferre
 | POST | `/ai/check` | `{expected_revision, expected_instance_id}`; identity-bound AI query receipt in memory, returns current progress |
 | POST | `/submit` | `{round, expected_revision, answers:[{id,answer}]}` for every open question of the current round |
 | POST | `/request-plan` | `{round, expected_revision, answers:[{id,answer}]}` with any locally confirmed, deferred or unclear drafts for the current round |
-| POST | `/round` | `{round, expected_revision, nodes:[...]}` with the requested `round`, `status: "pending"` and explicit `answer: null` on every new node. If given, `rephrases` names an existing earlier question with `answer.unclear: true`. |
+| POST | `/round` | `{round, expected_revision, nodes:[...]}` with the requested `round`, `status: "pending"` and explicit `answer: null` on every new node. If given, `rephrases` names an existing earlier question (also listed in `depends_on`) with `answer.unclear: true` or a non-deferred choice question with nonblank `answer.text`. |
 | POST | `/decision` | `{id, expected_revision, answer}`; revise or explicitly reconfirm one node |
 | POST | `/reopen` | `{id, expected_revision}`; mark this node and all descendants `needs_review`, retaining answers |
 | POST | `/finish` | `{expected_revision}`; save `complete`, release waits, exit and release port |
@@ -106,7 +106,7 @@ Offer is valid only while the current tree revision is fully answered and review
 
 Configure an existing task file with --document; otherwise the default is outputs/task.html beside tree.json. This conversation applies project-requirement-writer and preserves its canonical three tabs. The main data-task-record includes data-source-session, data-source-revision, data-source-digest and data-source-job from the current document context. Consume the supplied digest directly; a different JSON serializer must not redefine it. Before posting ready, run `compose-document.mjs` to check the source and call `validate-task.mjs` in process with the frozen questions. Successful validation exports the sibling `task.manifest.json`. A missing or mismatched file is never a generated document.
 
-换问的新题一旦提交，就替代旧题。原问法和补充仍可在树上回看。冻结章节按新题的回答写方案。保存时仍没有换问答案的题，以及换问后仍没看懂或选择待定的新题，列入设计方案开头的「还没定的」。每项链接到所属章节，补充文字保留在该章的「访谈原话」。相关开发项用 `data-questions` 关联待定事项。
+换问或追问的新题经用户确认后，按旧题状态分别处理：旧题原本标为 `unclear: true`（含第 18 行所述的暂选选项）或未勾选选项只写补充文字时，新题替代旧题，原问法和补充仍可在树上回看；旧题原本为普通确认且勾选过选项时，旧决定保留原样，由代码在旧决定上附注冲突处以追问定案为准并在引用它的任务包里自动带上对应定案。若通过「先出方案」提前保存，未作答的追问会按规则转为待定，尚在追问链半路的中间过渡话不会提前成为冲突定案。保存时仍没有换问答案的 `unclear` 题，以及换问后仍没看懂或选择待定的新题，列入设计方案开头的「还没定的」。每项链接到所属章节，补充文字保留在该章的「访谈原话」。相关开发项用 `data-questions` 关联待定事项。
 
 新方案的正文状态用中文，`data-field="status"` 里的 `data-status` 保留机器值。校验和文本读取都优先读取该属性，已有方案继续支持只写机器值文本的状态字段。页末「记录信息」展示来源和编号对照。分片与交接见[分章交付](progressive-writer.md)。
 

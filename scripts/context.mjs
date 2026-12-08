@@ -1,11 +1,19 @@
 import { fingerprint } from './document.mjs';
-import { answerText, chapters } from '../assets/topics.mjs';
+import { replacedQuestionIds, supersededBy } from '../assets/answers.mjs';
+import { answerText, chapterIdsByNode } from '../assets/topics.mjs';
 import { recommendationView } from './recommendations.mjs';
 
 // A bounded projection, never a second decision record. Explicitly flag abridged answers.
 export function interviewContext(tree) {
   const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
-  const chapterByNode = new Map(chapters(tree).flatMap(c => c.nodes.map(n => [n.id, c.id])));
+  const chapterByNode = chapterIdsByNode(tree);
+  const replaced = replacedQuestionIds(tree.nodes);
+  const superseded = supersededBy(tree.nodes);
+  const rephraseMeta = n => ({
+    ...(n.rephrases ? { rephrases: n.rephrases } : {}),
+    ...(replaced.has(n.id) ? { replaced: true } : {}),
+    ...(superseded.has(n.id) ? { superseded_by: superseded.get(n.id).map(t => t.id) } : {})
+  });
   return {
     source: {
       session_id: tree.session_id,
@@ -20,7 +28,8 @@ export function interviewContext(tree) {
       round: n.round,
       status: n.status,
       depends_on: n.depends_on,
-      chapter_id: chapterByNode.get(n.id)
+      chapter_id: chapterByNode.get(n.id),
+      ...rephraseMeta(n)
     })),
     earlier_decisions: tree.nodes
       .filter(n => n.round < tree.current_round)
@@ -29,7 +38,8 @@ export function interviewContext(tree) {
         question: clip(n.question, 60),
         question_abridged: n.question.length > 60,
         summary: clip(answerText(n), 160),
-        abridged: answerText(n).length > 160
+        abridged: answerText(n).length > 160,
+        ...rephraseMeta(n)
       })),
     recent_answers: tree.nodes
       .filter(n => n.round === tree.current_round)
@@ -40,6 +50,7 @@ export function interviewContext(tree) {
         status: n.status,
         depends_on: n.depends_on,
         chapter_id: chapterByNode.get(n.id),
+        ...rephraseMeta(n),
         answer: n.answer,
         selected_options: n.options.filter(o => n.answer?.option_ids.includes(o.id)),
         recommendation: recommendationView(tree, n)

@@ -1,4 +1,10 @@
-import { isUnclear, selectionValid } from '../assets/answers.mjs';
+import {
+  canRephrase,
+  effectiveFollowups,
+  isUnclear,
+  replacedQuestionIds,
+  selectionValid
+} from '../assets/answers.mjs';
 import { bindRecommendations } from './recommendations.mjs';
 
 export class InputError extends Error {
@@ -239,23 +245,74 @@ function prepare(tree, revision) {
 }
 function ready(tree, node) {
   requireValue(Array.isArray(node.depends_on), 'depends_on must be an array');
+  const prereqs = node.rephrases && !node.depends_on.includes(node.rephrases)
+    ? [...node.depends_on, node.rephrases]
+    : node.depends_on;
   requireValue(
-    node.depends_on.every(id => tree.nodes.find(n => n.id === id)?.status === 'answered'),
+    prereqs.every(id => tree.nodes.find(n => n.id === id)?.status === 'answered'),
     'submit prerequisites first',
     409
   );
 }
-function markDownstream(tree, id) {
+function markDownstream(tree, id, exclude = new Set(), skipReview = new Set()) {
   const changed = new Set([id]);
   let count;
   do {
     count = changed.size;
     for (const node of tree.nodes)
-      if (node.id !== id && node.depends_on.some(dep => changed.has(dep))) {
+      if (
+        node.id !== id &&
+        !exclude.has(node.id) &&
+        (node.depends_on.some(dep => changed.has(dep)) ||
+          (node.rephrases && changed.has(node.rephrases)))
+      ) {
         changed.add(node.id);
-        node.status = 'needs_review';
+        if (!skipReview.has(node.id)) node.status = 'needs_review';
       }
   } while (changed.size !== count);
+}
+const effectiveSignature = targets =>
+  JSON.stringify((targets ?? []).map(t => [t.id, t.answer]));
+// Compare effective follow-up resolutions before vs after a mutation.
+// Whenever an ancestor's effective resolution changes (including reopen, publish, same-round confirmation or reverting to deferred),
+// mark other active nodes depending on that ancestor for review, protecting only the active rephrase chain itself
+// while still propagating through unrelated replaced intermediates to their live replacements.
+function markEffectiveRephraseImpact(beforeTree, nextTree, mutatedIds) {
+  const beforeMap = effectiveFollowups(beforeTree.nodes);
+  const afterMap = effectiveFollowups(nextTree.nodes);
+  const changedAncestors = new Set();
+  for (const n of nextTree.nodes) {
+    if (effectiveSignature(beforeMap.get(n.id)) !== effectiveSignature(afterMap.get(n.id))) {
+      changedAncestors.add(n.id);
+    }
+  }
+  if (!changedAncestors.size) return;
+  const byId = new Map(nextTree.nodes.map(n => [n.id, n]));
+  const replaced = replacedQuestionIds(nextTree.nodes);
+  const rephraseMutated = mutatedIds.filter(id => byId.get(id)?.rephrases);
+  const chainAncestors = id => {
+    const set = new Set();
+    for (let cur = byId.get(id); cur; cur = cur.rephrases ? byId.get(cur.rephrases) : null) {
+      set.add(cur.id);
+    }
+    return set;
+  };
+  for (const ancId of changedAncestors) {
+    // Protect only the rephrase chain(s) actually tied to this changed ancestor, never unrelated branches.
+    const protectedIds = new Set([ancId]);
+    for (const id of rephraseMutated) {
+      const chain = chainAncestors(id);
+      if (chain.has(ancId)) for (const member of chain) protectedIds.add(member);
+    }
+    for (const target of afterMap.get(ancId) ?? []) protectedIds.add(target.id);
+    for (const other of nextTree.nodes) {
+      if (protectedIds.has(other.id) || other.status !== 'answered') continue;
+      if (other.depends_on.includes(ancId)) {
+        if (!replaced.has(other.id)) other.status = 'needs_review';
+        markDownstream(nextTree, other.id, protectedIds, replaced);
+      }
+    }
+  }
 }
 export function editDecision(tree, body) {
   const next = prepare(tree, body.expected_revision),
@@ -266,7 +323,10 @@ export function editDecision(tree, body) {
   const changed = JSON.stringify(node.answer) !== JSON.stringify(body.answer);
   node.answer = structuredClone(body.answer);
   node.status = 'answered';
-  if (changed) markDownstream(next, node.id);
+  if (changed) {
+    markDownstream(next, node.id);
+    markEffectiveRephraseImpact(tree, next, [node.id]);
+  }
   next.revision++;
   return validateTree(next);
 }
@@ -276,6 +336,7 @@ export function reopenDecision(tree, body) {
   requireValue(node, 'unknown node');
   node.status = 'needs_review';
   markDownstream(next, node.id);
+  markEffectiveRephraseImpact(tree, next, [node.id]);
   next.revision++;
   return validateTree(next);
 }
@@ -291,6 +352,7 @@ export function submitRound(tree, body) {
       body.answers.every(a => wanted.some(n => n.id === a.id)),
     'submit every open question in this round'
   );
+  const updatedIds = [];
   for (const entry of body.answers) {
     const node = next.nodes.find(n => n.id === entry.id);
     ready(next, node);
@@ -298,8 +360,12 @@ export function submitRound(tree, body) {
     const changed = JSON.stringify(node.answer) !== JSON.stringify(entry.answer);
     node.answer = structuredClone(entry.answer);
     node.status = 'answered';
-    if (changed) markDownstream(next, node.id);
+    if (changed) {
+      markDownstream(next, node.id);
+      updatedIds.push(node.id);
+    }
   }
+  if (updatedIds.length) markEffectiveRephraseImpact(tree, next, updatedIds);
   next.revision++;
   return validateTree(next);
 }
@@ -337,14 +403,19 @@ export function publishRound(tree, body) {
     if (n.rephrases !== undefined) {
       const previous = tree.nodes.find(node => node.id === n.rephrases);
       requireValue(
-        isUnclear(previous?.answer),
-        `${label}: rephrases must name a question marked unclear`
+        canRephrase(previous),
+        `${label}: rephrases must name an unclear question or a choice question with written text`
+      );
+      requireValue(
+        Array.isArray(n.depends_on) && n.depends_on.includes(n.rephrases),
+        `${label}: rephrases must also appear in depends_on`
       );
     }
     ready(tree, n);
   }
   bindRecommendations(next, candidates);
   next.nodes.push(...candidates);
+  markEffectiveRephraseImpact(tree, next, candidates.map(c => c.id));
   next.current_round = body.round;
   next.revision++;
   return validateTree(next);

@@ -11,6 +11,8 @@ import { dirname, resolve, relative, isAbsolute, extname, basename } from 'node:
 import { InputError, finish } from './model.mjs';
 import { chapters } from '../assets/topics.mjs';
 import { publicError } from '../assets/presentation.mjs';
+import { expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
+import { hasHtmlDecisionContract, validateTask } from './validate-task.mjs';
 
 const requireValue = (ok, message, code = 409) => {
   if (!ok) throw new InputError(message, code);
@@ -72,12 +74,17 @@ export function validateDocument(
     [...tag.matchAll(/\sid\s*=\s*(["'])(.*?)\1/gi)].map(m => decode(m[2]))
   );
   requireValue(new Set(ids).size === ids.length, '文档有重复锚点', 422);
+  const hasDecisionContract = hasHtmlDecisionContract(content);
   const required = [
     'design-view',
     'plan-view',
     'acceptance-view',
     ...chapters(tree)
-      .filter(c => !partial || c.id === chapterId)
+      .filter(
+        c =>
+          (!partial || c.id === chapterId) &&
+          (c.nodes.length > 0 || hasDecisionContract)
+      )
       .map(c => c.anchor)
   ];
   requireValue(
@@ -121,6 +128,22 @@ export function validateDocument(
       '章节必须位于设计方案中',
       422
     );
+  }
+  if (tree.schema_version === 2 && hasDecisionContract) {
+    const allExpected = expectedDecisionsForTree(tree);
+    const requiredIds = partial
+      ? new Set(expectedDecisionsForTree(tree, { chapterId }).keys())
+      : new Set(allExpected.keys());
+    const requiredSources = expectedSourceNodesForTree(tree, {
+      chapterId: partial ? chapterId : null
+    });
+    const check = validateTask(content, {
+      expectedDecisions: allExpected,
+      requiredDecisionIds: requiredIds,
+      requiredSourceNodes: requiredSources,
+      decisionsOnly: true
+    });
+    requireValue(check.valid, check.errors.join('；'), 422);
   }
   return content;
 }
