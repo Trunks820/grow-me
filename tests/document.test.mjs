@@ -436,3 +436,13 @@ test('the handoff lists each criterion with its evidence and checker and keeps t
     'AC2 · 报名人在站内消息看到回执 用测试账号报名，再打开站内消息。 第一条消息标题是「报名成功」，正文有活动名称和报名日期。 证据：站内消息截图'
   ]);
 });
+
+test('an empty evidence tag or one outside the 应该看到 cell does not count', () => {
+  const good = readFileSync(join(acceptanceFixtures, 'ac-good.html'), 'utf8');
+  const empty = good.replace('<span data-field="evidence" data-evidence="output">证据：命令输出</span>', '<span data-field="evidence" data-evidence="output"></span>');
+  assert.deepEqual(validateTask(empty, { handoff: true }).errors, ['AC1 的证据标记是空的：写上拿什么当证据，比如「证据：命令输出」']);
+  const moved = good.replace('<br><span data-field="evidence" data-evidence="output">证据：命令输出</span></td>\n        <td>', '</td>\n        <td><span data-field="evidence" data-evidence="output">证据：命令输出</span>');
+  assert.notEqual(moved, good);
+  assert.deepEqual(validateTask(moved, { handoff: true }).errors, ['AC1 的证据标记要放在「应该看到」那一格']);
+  assert.equal(validateTask(good, { handoff: true }).valid, true);
+});

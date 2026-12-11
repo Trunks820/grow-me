@@ -68,7 +68,7 @@ function readRecord(html) {
 
   parseTaskHtml(html, {
     start(tag, attrs) {
-      let { owner, field, visible, effectText, chapterAnchor } = stack.at(-1) ?? {
+      let { owner, field, visible, effectText, chapterAnchor, evidence } = stack.at(-1) ?? {
         field: 'body',
         visible: true,
         chapterAnchor: null
@@ -93,11 +93,16 @@ function readRecord(html) {
           body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: [], followup: []
         };
         attrs._chapterAnchor = chapterAnchor;
+        attrs._tag = tag;
         attrs._evidence = [];
         entries.push(attrs);
         owner = attrs;
         field = 'body';
         effectText = undefined;
+      }
+      // Cells of an acceptance row: 验什么, 怎么做, 应该看到, 结论.
+      if (owner?._tag === 'tr' && kind(owner) === 'criterion' && (tag === 'th' || tag === 'td') && visible) {
+        owner._cells = (owner._cells ?? 0) + 1;
       }
       if (owner) {
         if (field === 'effects' || (workKinds.has(kind(owner)) && attrs['data-field'] === 'effects')) {
@@ -108,7 +113,10 @@ function readRecord(html) {
             owner._text.effects.push(effectText);
           }
         } else if (attrs['data-field'] === 'evidence' && kind(owner) === 'criterion') {
-          if (visible) owner._evidence.push(attrs['data-evidence'] ?? '');
+          if (visible) {
+            evidence = { type: attrs['data-evidence'] ?? '', cell: owner._cells ?? null, text: [] };
+            owner._evidence.push(evidence);
+          }
         } else if (attrs['data-field'] === 'status') {
           field = 'status';
           if (visible) owner._statusAttribute ??= taskStatusAttribute(attrs);
@@ -125,7 +133,7 @@ function readRecord(html) {
         }
       }
       if (tag === 'a' && attrs.href?.startsWith('#')) anchors.push(unquote(attrs.href.slice(1)));
-      const frame = { tag, owner, field, visible, effectText, chapterAnchor };
+      const frame = { tag, owner, field, visible, effectText, chapterAnchor, evidence };
       // The verbatim answer keeps its exact text, so it gets no block spacing.
       if (blocks.has(tag) && field !== 'answer') addText(frame, ' ');
       if (!VOID_TAGS.has(tag)) stack.push(frame);
@@ -137,7 +145,9 @@ function readRecord(html) {
       stack.length = index;
     },
     data(value) {
-      if (stack.length) addText(stack.at(-1), value);
+      if (!stack.length) return;
+      addText(stack.at(-1), value);
+      if (stack.at(-1).visible) stack.at(-1).evidence?.text.push(value);
     }
   });
   return { entries, ids, anchors, revisions, sourceNodes, decisionContract };
@@ -223,7 +233,7 @@ function manifestPacks(work, questions, decisions, index, errors) {
         ),
         acceptance_details: refs(item, 'criteria').map(ref => ({
           id: ref,
-          evidence: index.get(ref)._evidence,
+          evidence: index.get(ref)._evidence.map(({ type }) => type),
           checker: index.get(ref)['data-checker'] === 'human' ? 'human' : 'ai'
         })),
         open_questions: questionIds.map(ref => questions.get(ref)),
@@ -308,9 +318,13 @@ export function validateTask(
         // A plan only read keeps its old rows; a plan handed over must say what proves each criterion.
         if (handoff && !entry._evidence.length)
           errors.push(`${name} 没写拿什么当证据：在「应该看到」那一格加 <span data-field="evidence" data-evidence="output">证据：……</span>，类型用 ${evidenceTypes.join('、')} 之一`);
-        for (const type of entry._evidence) {
-          if (handoff && !evidenceTypes.includes(type))
+        for (const { type, cell, text: words } of entry._evidence) {
+          if (!handoff) continue;
+          if (!evidenceTypes.includes(type))
             errors.push(`${name} 的证据类型「${type}」不认识：只能用 ${evidenceTypes.join('、')}`);
+          if (!normalizeTaskSpace(words.join('')))
+            errors.push(`${name} 的证据标记是空的：写上拿什么当证据，比如「证据：命令输出」`);
+          if (cell !== null && cell !== 3) errors.push(`${name} 的证据标记要放在「应该看到」那一格`);
         }
         const plain = text(entry, 'body').replace(quoted, ' ');
         for (const word of vagueWords.filter(word => plain.includes(word)))
