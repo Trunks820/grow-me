@@ -138,7 +138,8 @@ def run(work):
         part('plan', 'plan', '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1">'
              '<h3>开发报名入口</h3><span data-field="status">planned</span><a href="#AC1">验收</a></article>')
         part('acceptance', 'acceptance', '<article id="AC1" data-kind="criterion" data-requirements="R1">'
-             '<h3>验收报名入口</h3><span data-field="status">unverified</span><a href="#R1">需求</a></article>')
+             '<h3>验收报名入口</h3><span data-field="status">unverified</span><a href="#R1">需求</a>'
+             '<span data-field="evidence" data-evidence="screenshot">证据：报名页截图</span></article>')
         compose(preview=False)
         control('ready', job_id=status['job_id'])
 

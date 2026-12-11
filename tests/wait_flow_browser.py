@@ -91,7 +91,7 @@ def run(work):
                     </article>'''),
                 ('acceptance', '''
                     <tr id="AC1" data-kind="criterion" data-requirements="R1">
-                      <th scope="row">出题期间持续等待</th><td>等待下一轮出题。</td><td>保持连接。</td>
+                      <th scope="row">出题期间持续等待</th><td>等待下一轮出题。</td><td>保持连接。<span data-field="evidence" data-evidence="screenshot">证据：页面截图</span></td>
                       <td><span data-field="status" data-status="unverified">还没验</span></td>
                     </tr>''')
             ]:
