@@ -446,3 +446,10 @@ test('an empty evidence tag or one outside the 应该看到 cell does not count'
   assert.deepEqual(validateTask(moved, { handoff: true }).errors, ['AC1 的证据标记要放在「应该看到」那一格']);
   assert.equal(validateTask(good, { handoff: true }).valid, true);
 });
+
+test('a table nested in an acceptance cell does not shift the evidence column', () => {
+  const good = readFileSync(join(acceptanceFixtures, 'ac-good.html'), 'utf8');
+  const nested = good.replace('<td>运行 <code>npm run check:receipt</code>。</td>', '<td>运行 <code>npm run check:receipt</code>。<table><tr><td>附表</td></tr></table></td>');
+  assert.notEqual(nested, good);
+  assert.equal(validateTask(nested, { handoff: true }).valid, true);
+});

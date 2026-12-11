@@ -93,15 +93,15 @@ function readRecord(html) {
           body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: [], followup: []
         };
         attrs._chapterAnchor = chapterAnchor;
-        attrs._tag = tag;
         attrs._evidence = [];
         entries.push(attrs);
         owner = attrs;
         field = 'body';
         effectText = undefined;
       }
-      // Cells of an acceptance row: 验什么, 怎么做, 应该看到, 结论.
-      if (owner?._tag === 'tr' && kind(owner) === 'criterion' && (tag === 'th' || tag === 'td') && visible) {
+      // Cells of an acceptance row: 验什么, 怎么做, 应该看到, 结论. A table nested in a cell is not counted.
+      const row = stack.findLast(frame => frame.tag === 'tr');
+      if (row?.rowOf === owner && owner && kind(owner) === 'criterion' && (tag === 'th' || tag === 'td') && visible) {
         owner._cells = (owner._cells ?? 0) + 1;
       }
       if (owner) {
@@ -134,6 +134,7 @@ function readRecord(html) {
       }
       if (tag === 'a' && attrs.href?.startsWith('#')) anchors.push(unquote(attrs.href.slice(1)));
       const frame = { tag, owner, field, visible, effectText, chapterAnchor, evidence };
+      if (tag === 'tr' && owner === attrs) frame.rowOf = attrs;
       // The verbatim answer keeps its exact text, so it gets no block spacing.
       if (blocks.has(tag) && field !== 'answer') addText(frame, ' ');
       if (!VOID_TAGS.has(tag)) stack.push(frame);
