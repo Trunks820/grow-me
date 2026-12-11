@@ -2,9 +2,9 @@
 
 把逐轮澄清搬到本机网页：小精灵「圆麻薯」停在一颗芽旁边问你一个问题，你答完，芽开成花，它接一句话；一轮答完，它提着篮子把答案送给 AI；追问沿着依赖长出新枝。保存后，每个话题结成一颗果子，点开就是方案里对应的一章。
 
-**v0.3.1 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
+**v0.3.2 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
 
-[下载 v0.3.1 ZIP](https://github.com/Trunks820/grow-me/archive/refs/tags/v0.3.1.zip) · [全部版本](https://github.com/Trunks820/grow-me/releases)
+[下载 v0.3.2 ZIP](https://github.com/Trunks820/grow-me/archive/refs/tags/v0.3.2.zip) · [全部版本](https://github.com/Trunks820/grow-me/releases)
 
 ![圆麻薯停在芽旁提问：合成示例，非真实用户数据](docs/images/ask-preview.png)
 
