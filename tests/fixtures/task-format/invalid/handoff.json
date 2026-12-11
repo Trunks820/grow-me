@@ -8,6 +8,7 @@
     "W1: missing reference missing",
     "AC1: missing/invalid criterion status",
     "AC1: missing readable criterion text",
+    "AC1 没写拿什么当证据：在「应该看到」那一格加 <span data-field=\"evidence\" data-evidence=\"output\">证据：……</span>，类型用 output、screenshot、log、file 之一",
     "Missing anchor: missing",
     "None: missing acceptance coverage",
     "None: missing plan coverage"

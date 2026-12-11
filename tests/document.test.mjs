@@ -184,8 +184,8 @@ function handoffFixture(t, customize = () => {}) {
       <div data-field="effects">撤不回的动作</div>
     </article>`;
   put('plan', 'plan', plan);
-  const acceptance = `<article data-kind="criterion" id="AC1" data-requirements="R1"><p>报名成功后收到 <strong>回执</strong>。</p><span data-field="status">unverified</span></article>
-    <article data-kind="criterion" id="AC2" data-requirements="R1"><p>确认 A &amp; B。</p><div data-field="effects"><ul><li>只发送一次。</li></ul></div><span data-field="status">unverified</span></article>`;
+  const acceptance = `<article data-kind="criterion" id="AC1" data-requirements="R1"><p>报名成功后收到 <strong>回执</strong>。</p><p><span data-field="evidence" data-evidence="screenshot">证据：消息页截图</span></p><span data-field="status">unverified</span></article>
+    <article data-kind="criterion" id="AC2" data-requirements="R1"><p>确认 A &amp; B。</p><div data-field="effects"><ul><li>只发送一次。</li></ul></div><p><span data-field="evidence" data-evidence="log">证据：发送日志</span></p><span data-field="status">unverified</span></article>`;
   put('acceptance', 'acceptance', acceptance);
   return {
     file, manifest: join(dirname(file), 'task.manifest.json'), frozen, status, plan, acceptance, put,
@@ -213,11 +213,11 @@ test('AC7 final assembly exports ordered packs and question assignments with an 
     project: s.frozen.topic,
     upstream_source: `grow-me session ${s.frozen.session_id} / revision ${s.frozen.revision}`,
     packs: [
-      { id: 'W2', title: '报名后发送一条通知。', goal: '报名后发送一条通知。', depends_on: ['W1'], acceptance_criteria: ['AC2 · 确认 A & B。 只发送一次。'], open_questions: ['邮件 & 短信用哪种？', '谁维护通知模板？'], external_effects: ['写线上数据库：执行 add_xxx', '对外发通知'], ...empty },
-      { id: 'W1', title: '记录报名', goal: '保存报名回执。', depends_on: [], acceptance_criteria: ['AC1 · 报名成功后收到 回执。'], open_questions: ['几点开始通知？', '谁确认交付日期？'], external_effects: [], ...empty },
-      { id: 'W3', title: '整理操作说明', goal: '整理操作说明', depends_on: [], acceptance_criteria: [], open_questions: [], external_effects: [], ...empty },
-      { id: 'W4', title: '核对上线窗口', goal: '核对上线窗口', depends_on: [], acceptance_criteria: [], open_questions: [], external_effects: ['暂无', '没有'], ...empty },
-      { id: 'W5', title: '整理回执模板', goal: '整理回执模板', depends_on: [], acceptance_criteria: [], open_questions: [], external_effects: [], ...empty }
+      { id: 'W2', title: '报名后发送一条通知。', goal: '报名后发送一条通知。', depends_on: ['W1'], acceptance_criteria: ['AC2 · 确认 A & B。 只发送一次。 证据：发送日志'], acceptance_details: [{ id: 'AC2', evidence: ['log'], checker: 'ai' }], open_questions: ['邮件 & 短信用哪种？', '谁维护通知模板？'], external_effects: ['写线上数据库：执行 add_xxx', '对外发通知'], ...empty },
+      { id: 'W1', title: '记录报名', goal: '保存报名回执。', depends_on: [], acceptance_criteria: ['AC1 · 报名成功后收到 回执。 证据：消息页截图'], acceptance_details: [{ id: 'AC1', evidence: ['screenshot'], checker: 'ai' }], open_questions: ['几点开始通知？', '谁确认交付日期？'], external_effects: [], ...empty },
+      { id: 'W3', title: '整理操作说明', goal: '整理操作说明', depends_on: [], acceptance_criteria: [], acceptance_details: [], open_questions: [], external_effects: [], ...empty },
+      { id: 'W4', title: '核对上线窗口', goal: '核对上线窗口', depends_on: [], acceptance_criteria: [], acceptance_details: [], open_questions: [], external_effects: ['暂无', '没有'], ...empty },
+      { id: 'W5', title: '整理回执模板', goal: '整理回执模板', depends_on: [], acceptance_criteria: [], acceptance_details: [], open_questions: [], external_effects: [], ...empty }
     ]
   });
   const finalHtml = readFileSync(s.file);
@@ -325,9 +325,10 @@ test('localized status, question labels and criterion rows preserve the manifest
   const effects = '<ul data-field="effects"><li>写线上数据库：保存报名回执</li></ul>';
   const criterion = 'id="AC1" data-kind="criterion" data-requirements="R1"';
   const scope = '报名人收到回执', action = '提交有效报名。', result = '能找到报名回执。';
+  const proof = '<span data-field="evidence" data-evidence="screenshot">证据：消息页截图</span>';
   s.put('design', 'design', requirement + '<p id="Q1" data-kind="question">谁维护模板？</p>');
   s.put('plan', 'plan', `<article ${work}><h3>记录报名</h3>${goal}${effects}<span data-field="status">planned</span></article>`);
-  s.put('acceptance', 'acceptance', `<article ${criterion}><h3>${scope}</h3><p>${action}</p><p>${result}</p><span data-field="status">unverified</span></article>`);
+  s.put('acceptance', 'acceptance', `<article ${criterion}><h3>${scope}</h3><p>${action}</p><p>${result}${proof}</p><span data-field="status">unverified</span></article>`);
   await s.assemble();
   const manifest = readFileSync(s.manifest);
 
@@ -341,7 +342,7 @@ test('localized status, question labels and criterion rows preserve the manifest
     ${goal}<p class="work-meta">做完能看到报名回执。</p>${effects}
     <details class="work-details"><summary>关联需求和验收</summary><a href="#AC1">${scope}</a></details>
     </article>`);
-  const row = `<tr ${criterion}><th scope="row">${scope}</th><td>${action}</td><td>${result}</td>
+  const row = `<tr ${criterion}><th scope="row">${scope}</th><td>${action}</td><td>${result}${proof}</td>
     <td><span data-field="status" data-status="unverified"><strong>还没验</strong></span></td></tr>`;
   s.put('acceptance', 'acceptance', row);
   await s.assemble();
@@ -354,12 +355,13 @@ test('localized status, question labels and criterion rows preserve the manifest
   assert.match(page, /<tbody><tr id="AC1"/);
   assert.match(page, /<details id="record-info" class="record-info">/);
   assert.match(page, /<code>AC1<\/code> <a href="#AC1">报名人收到回执<\/a>/);
-  assert.equal(readTaskText(page, { section: 'AC1' }), `${scope} | ${action} | ${result}\nunverified`);
+  assert.equal(readTaskText(page, { section: 'AC1' }), `${scope} | ${action} | ${result}证据：消息页截图\nunverified`);
   const invalidStatus = page.replace('data-status="unverified"><strong>还没验</strong>', 'data-status="">unverified');
   assert.deepEqual(validateTask(invalidStatus).errors, ['AC1: missing/invalid criterion status']);
 });
 
-// Expected bytes were captured from the original CLIs, with LF in the fixtures.
+// Expected bytes were captured from the original CLIs, with LF in the fixtures. 0.3.2 added evidence tags to the
+// criteria and acceptance_details to the packs.
 const taskFormatFixtures = fileURLToPath(new URL('./fixtures/task-format/', import.meta.url));
 for (const name of readdirSync(taskFormatFixtures).sort()) {
   test(`task format matches the original output for ${name}`, () => {
@@ -394,3 +396,43 @@ for (const name of readdirSync(taskFormatFixtures).sort()) {
     }
   });
 }
+
+// The acceptance-writing rules: each criterion names its evidence, vague words are flagged, and the
+// handoff tells the loop what proves each criterion and who checks it.
+const acceptanceFixtures = fileURLToPath(new URL('./fixtures/acceptance/', import.meta.url));
+const validateCli = fileURLToPath(new URL('../scripts/validate-task.mjs', import.meta.url));
+const handoffReport = name => {
+  const run = spawnSync(process.execPath, [validateCli, '--handoff', join(acceptanceFixtures, `${name}.html`)], { input: '[]', encoding: 'utf8', windowsHide: true });
+  return { status: run.status, report: JSON.parse(run.stdout) };
+};
+
+test('a criterion without evidence cannot be handed over, while a plan only read still validates', () => {
+  const { status, report } = handoffReport('ac-missing-evidence');
+  assert.equal(status, 1);
+  assert.deepEqual(report.errors, [`AC2 没写拿什么当证据：在「应该看到」那一格加 <span data-field="evidence" data-evidence="output">证据：……</span>，类型用 output、screenshot、log、file 之一`]);
+  assert.equal(validateTask(readFileSync(join(acceptanceFixtures, 'ac-missing-evidence.html'), 'utf8')).valid, true);
+  const unknown = readFileSync(join(acceptanceFixtures, 'ac-good.html'), 'utf8').replace('data-evidence="output"', 'data-evidence="video"');
+  assert.deepEqual(validateTask(unknown, { handoff: true }).errors, ['AC1 的证据类型「video」不认识：只能用 output、screenshot、log、file']);
+});
+
+test('vague words in a criterion are flagged without blocking, except inside quotes', () => {
+  const { status, report } = handoffReport('ac-vague-words');
+  assert.equal(status, 0);
+  assert.deepEqual(report.warnings, ['AC1 用了「顺利」：换成看得见的结果，比如具体的文字、数字或状态']);
+  assert.equal(handoffReport('ac-good').report.warnings, undefined);
+});
+
+test('the handoff lists each criterion with its evidence and checker and keeps the criterion text', () => {
+  const { status, report } = handoffReport('ac-good');
+  assert.equal(status, 0);
+  const [pack] = report.packs;
+  assert.deepEqual(pack.acceptance_details, [
+    { id: 'AC1', evidence: ['output'], checker: 'ai' },
+    { id: 'AC2', evidence: ['screenshot'], checker: 'human' }
+  ]);
+  // The text field is the one grow-loop 0.2.6 and earlier read; it stays as before.
+  assert.deepEqual(pack.acceptance_criteria, [
+    'AC1 · 报名后回执写进数据库 运行 npm run check:receipt。 输出最后一行是「回执 1 条」。 证据：命令输出',
+    'AC2 · 报名人在站内消息看到回执 用测试账号报名，再打开站内消息。 第一条消息标题是「报名成功」，正文有活动名称和报名日期。 证据：站内消息截图'
+  ]);
+});

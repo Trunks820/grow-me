@@ -30,6 +30,11 @@ const relations = [
   ['superseded-by', new Set(['decision'])]
 ];
 const decisionFields = new Set(['question', 'choice', 'answer', 'followup']);
+// What a criterion hands over as proof, written in its 「应该看到」 cell.
+export const evidenceTypes = ['output', 'screenshot', 'log', 'file'];
+// Words that describe a feeling instead of something a checker can see. Text in quotes, such as a button name, is skipped.
+export const vagueWords = ['顺利', '流畅', '顺畅', '清楚', '准确', '完整', '正常', '合理', '友好', '及时'];
+const quoted = /「[^」]*」|“[^”]*”|"[^"]*"|『[^』]*』|‘[^’]*’/g;
 
 const text = (entry, field) => normalizeTaskSpace(entry._text[field].join(''));
 const refs = (entry, key) => splitTaskSpace(entry['data-' + key] || '');
@@ -88,6 +93,7 @@ function readRecord(html) {
           body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: [], followup: []
         };
         attrs._chapterAnchor = chapterAnchor;
+        attrs._evidence = [];
         entries.push(attrs);
         owner = attrs;
         field = 'body';
@@ -101,6 +107,8 @@ function readRecord(html) {
             effectText = [];
             owner._text.effects.push(effectText);
           }
+        } else if (attrs['data-field'] === 'evidence' && kind(owner) === 'criterion') {
+          if (visible) owner._evidence.push(attrs['data-evidence'] ?? '');
         } else if (attrs['data-field'] === 'status') {
           field = 'status';
           if (visible) owner._statusAttribute ??= taskStatusAttribute(attrs);
@@ -213,6 +221,11 @@ function manifestPacks(work, questions, decisions, index, errors) {
         acceptance_criteria: refs(item, 'criteria').map(
           ref => `${ref} · ${text(index.get(ref), 'body')}`
         ),
+        acceptance_details: refs(item, 'criteria').map(ref => ({
+          id: ref,
+          evidence: index.get(ref)._evidence,
+          checker: index.get(ref)['data-checker'] === 'human' ? 'human' : 'ai'
+        })),
         open_questions: questionIds.map(ref => questions.get(ref)),
         decisions: [],
         external_effects: item._text.effects
@@ -258,6 +271,7 @@ export function validateTask(
 ) {
   const { entries, ids, anchors, revisions, sourceNodes } = readRecord(html);
   const errors = [];
+  const warnings = [];
   if (!decisionsOnly) {
     for (const [name, count] of ids) {
       if (count !== 1) errors.push('Duplicate ID: ' + name);
@@ -291,6 +305,16 @@ export function validateTask(
         if (!statuses.has(entry._statusAttribute ?? text(entry, 'status')))
           errors.push(`${name}: missing/invalid criterion status`);
         if (handoff && !text(entry, 'body')) errors.push(`${name}: missing readable criterion text`);
+        // A plan only read keeps its old rows; a plan handed over must say what proves each criterion.
+        if (handoff && !entry._evidence.length)
+          errors.push(`${name} 没写拿什么当证据：在「应该看到」那一格加 <span data-field="evidence" data-evidence="output">证据：……</span>，类型用 ${evidenceTypes.join('、')} 之一`);
+        for (const type of entry._evidence) {
+          if (handoff && !evidenceTypes.includes(type))
+            errors.push(`${name} 的证据类型「${type}」不认识：只能用 ${evidenceTypes.join('、')}`);
+        }
+        const plain = text(entry, 'body').replace(quoted, ' ');
+        for (const word of vagueWords.filter(word => plain.includes(word)))
+          warnings.push(`${name} 用了「${word}」：换成看得见的结果，比如具体的文字、数字或状态`);
       }
       if (kind(entry) === 'question') {
         const question = text(entry, 'body');
@@ -371,6 +395,7 @@ export function validateTask(
     work_entries: work.length,
     revision: revisions.length === 1 ? revisions[0] : null,
     limits: 'Structural links only; not business completeness or executed acceptance.',
+    ...(warnings.length && { warnings }),
     ...(handoff && !errors.length && { packs })
   };
 }

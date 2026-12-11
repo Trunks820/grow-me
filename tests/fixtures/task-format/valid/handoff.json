@@ -15,7 +15,16 @@
         "W1"
       ],
       "acceptance_criteria": [
-        "AC2 · 确认 A & B。 只发送一次。"
+        "AC2 · 确认 A & B。 只发送一次。 证据：发送日志"
+      ],
+      "acceptance_details": [
+        {
+          "id": "AC2",
+          "evidence": [
+            "log"
+          ],
+          "checker": "ai"
+        }
       ],
       "open_questions": [
         "邮件 & 短信用哪种？"
@@ -30,7 +39,16 @@
       "goal": "保存回执。",
       "depends_on": [],
       "acceptance_criteria": [
-        "AC1 · 报名成功后收到 回执。"
+        "AC1 · 报名成功后收到 回执。 证据：消息页截图"
+      ],
+      "acceptance_details": [
+        {
+          "id": "AC1",
+          "evidence": [
+            "screenshot"
+          ],
+          "checker": "ai"
+        }
       ],
       "open_questions": [
         "谁确认交付日期？"

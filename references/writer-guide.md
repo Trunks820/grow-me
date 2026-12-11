@@ -14,7 +14,7 @@ Use this guide for grow-me's three-view format. If `project-requirement-writer` 
 
 1. **设计方案** — Open questions, topic chapters, and remaining requirements and constraints. Canonical requirements carry `data-kind="requirement"` and a stable `id`. Use `data-kind="constraint"` and `data-global="true"` for genuinely shared constraints.
 2. **开发清单** — One numbered card per verifiable work item. Use `class="work-item"`, `data-number`, `data-kind="work"` (or `phase`), a named heading and `data-field="goal"` for the work. Show what will be observable when it is done, any prerequisites, the irreversible actions, and the status. Keep named links to the requirements, acceptance criteria and open questions in a closed `<details class="work-details">`. The shell adds the copy control there.
-3. **验收标准** — Write one four-cell `<tr>` per criterion in the acceptance part. The assembler adds the table and column labels 「验什么」「怎么做」「应该看到」「结论」. Keep the criterion's stable ID and source requirements. State the action and observable result in separate cells. Record runs only when they took place. Human acceptance is 「还没验」 until the human confirms it.
+3. **验收标准** — Write one four-cell `<tr>` per criterion in the acceptance part. The assembler adds the table and column labels 「验什么」「怎么做」「应该看到」「结论」. Keep the criterion's stable ID and source requirements. Follow [验收怎么写](#验收怎么写) below. Record runs only when they took place. Human acceptance is 「还没验」 until the human confirms it.
 
 Use `data-field="status"` with a canonical `data-status` and a Chinese label.
 
@@ -55,17 +55,6 @@ Use `data-field="status"` with a canonical `data-status` and a Chinese label.
 </article>
 ```
 
-验收示例
-
-```html
-<tr id="AC1" data-kind="criterion" data-requirements="R1">
-  <th scope="row">报名人收到回执</th>
-  <td>提交一份有效的报名，再打开报名人的站内消息。</td>
-  <td>能看到一条带活动名称和报名日期的回执。</td>
-  <td><span data-field="status" data-status="unverified">还没验</span></td>
-</tr>
-```
-
 In 开发清单, add one `data-field="effects"` block inside each work item or phase. List the irreversible actions that executing that item will perform, one per `<li>`. Use `<li>无</li>` when the item has none. The attribute can go directly on the `<ul>`. The manifest exports only the list items, in order, with normalized whitespace. A standalone `无` is omitted. An older plan without the block still exports an empty list.
 
 - Include writes to production or other real databases (including running migrations), deployments or enabling production flags, outbound messages, notifications or emails, paid API calls (including batch calls), and deleting or overwriting user data.
@@ -76,6 +65,46 @@ Keep business operations and outcomes readable. Fold commands, schema details an
 Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work item that needs those answers. Use the generated pending-entry IDs for deferred interview questions. Unlinked pending items go to the first work item without dependencies.
 
 List the confirmed interview answers each work item relies on in `data-decisions="decided-channel decided-timing"`. `render-chapter.mjs` gives every confirmed answer in the chapter transcript an ID: `decided-<node-id>` when the node ID contains only ASCII letters, digits, `_` and `-`, otherwise the generated ID shown in the preview. Deferred and unclear answers get none. The manifest copies each linked answer's question, selected options and verbatim note into that pack's `decisions`, and final assembly rejects an answer that no longer matches the frozen tree. Unlinked confirmed answers go to the first work item without dependencies.
+
+## 验收怎么写
+
+验收是交给开发和审查的合同：另一个 AI 只拿到这一行和项目的说明书，就能照着做完并交回证据，不用回头问人「怎么启动、点哪里」。
+
+- **一行只验一件事。** 一格里出现「依次办」「再试一次」或用顿号串了几件事，就拆成几行，各有自己的编号。
+- **「怎么做」写成步骤。** 从哪里开始（怎么启动、打开哪个地址、用什么账号或数据），然后点哪里、运行什么，按顺序写。启动和测试的命令照抄项目说明书：仓库根目录的 `VERIFY.md`，没有就看 `AGENTS.md` 或 `README` 里的启动和测试命令。都找不到时不要自己编，在「还没定的」里写一条「缺怎么跑起来的说明」。命令和长路径收进这一格的 `<details><summary>命令</summary><pre>…</pre></details>`。
+- **「应该看到」写看得见的结果。** 具体的文字、数字、状态，或文件里的哪几行。不写感觉词：顺利、流畅、顺畅、清楚、准确、完整、正常、合理、友好、及时。引号里的原文（比如按钮名「完整方案」）不算。定稿检查遇到感觉词会提醒，不拦。
+- **写明拿什么当证据。** 在「应该看到」那一格末尾加 `<span data-field="evidence" data-evidence="类型">证据：……</span>`。类型是 `output`（命令输出）、`screenshot`（截图）、`log`（日志片段）或 `file`（文件，或文件里的几行）。交接定稿时缺了会被拦下；只拿来看的旧方案不受影响，旧方案要重新定稿时补上。
+- **标出只能人验的。** 要看主观效果、要用真账号或真钱、要人在场的，在这一行的 `<tr>` 上加 `data-checker="human"`，标题后面写「人验」。其余的由执行者交证据、审查员核对，人最后确认对照表。
+- **结论一栏只留给人。** 写「还没验」（`unverified`），实际跑过、人确认了才改。
+
+好坏对照（取自一份真实方案）：
+
+| 原来的写法 | 问题 | 改成 |
+| --- | --- | --- |
+| 验什么「grow-me 的事全在小镇办成」；怎么做「在小镇里依次办：标待定、标没看懂、选择题只写原话、改一道上游答案再逐题复核、先出方案、保存」；应该看到「每件都办成……结果跟用水墨树网页办的一样」 | 一行六件事；「办成」「一样」看不见；没写从哪开始；没写证据 | 拆成六行。比如第一行：验什么「在小镇里标待定」；怎么做「1. 按说明书启动小镇和一场访谈。2. 在小镇访谈卡上，对第一道题点「待定」并提交。3. 打开同一场访谈的水墨树网页并刷新」；应该看到「小镇卡片和水墨树上这道题都显示「待定」，补充框里是你写的原话」，证据是两边的截图 |
+| 验什么「在小镇里答停点」；怎么做「让 loop 停在一个停点，在小镇卡上选一项提交；再试一次：先在别处把这个停点答掉，然后在小镇里提交」 | 两个场景混在一格；「让 loop 停在一个停点」没说怎么让它停 | 拆成两行。一行验「小镇的回答交给了 loop」：用 grow-loop 练习场跑一关会停下的情况（命令收在折叠里），在小镇卡上选「再修一轮」，看 loop 事件记录多一条「你选了再修一轮」，证据是那几行记录。另一行验「旧问题不会被交上去」：先用命令行答掉，再在小镇提交，看到提示「问题已经变了」，事件记录里没有第二条回答，证据是截图 |
+
+验收示例
+
+```html
+<tr id="AC1" data-kind="criterion" data-requirements="R1">
+  <th scope="row">报名人收到回执</th>
+  <td><ol><li>按说明书启动后台，用测试账号提交一份有效报名。</li><li>打开这个账号的站内消息。</li></ol>
+    <details><summary>命令</summary><pre>npm run dev</pre></details></td>
+  <td>第一条消息标题是「报名成功」，正文有活动名称和报名日期。<br>
+    <span data-field="evidence" data-evidence="screenshot">证据：站内消息截图</span></td>
+  <td><span data-field="status" data-status="unverified">还没验</span></td>
+</tr>
+<tr id="AC2" data-kind="criterion" data-requirements="R1" data-checker="human">
+  <th scope="row">回执读起来像人写的 <span>人验</span></th>
+  <td>你自己报名一次，读收到的回执。</td>
+  <td>你觉得可以直接发给真实用户，不用改字。<br>
+    <span data-field="evidence" data-evidence="file">证据：你的一句话</span></td>
+  <td><span data-field="status" data-status="unverified">还没验</span></td>
+</tr>
+```
+
+交接清单里，每个包除了原来的 `acceptance_criteria`（编号加整行文字），还多一项 `acceptance_details`，每条验收一项：`id`、`evidence`（证据类型列表）和 `checker`（`human` 或 `ai`）。
 
 ## Assemble and publish progressively
 

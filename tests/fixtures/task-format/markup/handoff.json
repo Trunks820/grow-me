@@ -13,6 +13,7 @@
       "goal": "读取 待定问题",
       "depends_on": [],
       "acceptance_criteria": [],
+      "acceptance_details": [],
       "open_questions": [
         "甲 乙 丙﻿丁",
         "问题二",

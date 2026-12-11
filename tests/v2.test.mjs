@@ -405,7 +405,7 @@ test('rephrases accepts choice questions with written text, drops text-only inte
       view: 'plan',
       html: '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1" data-decisions="decided-entry decided-protocol_r3"><span data-field="status">planned</span>实现主界面和工人驱动</article><article id="W2" data-kind="work" data-depends="W1" data-requirements="R1" data-criteria="AC1" data-decisions="decided-shortcut_r3"><span data-field="status">planned</span>确认顶栏按钮收口</article>'
     },
-    'acceptance.json': { source, view: 'acceptance', html: '<article id="AC1" data-kind="criterion" data-requirements="R1"><span data-field="status">unverified</span>主界面无快捷按钮且复用 CLI</article>' }
+    'acceptance.json': { source, view: 'acceptance', html: '<article id="AC1" data-kind="criterion" data-requirements="R1"><span data-field="status">unverified</span>主界面无快捷按钮且复用 CLI<span data-field="evidence" data-evidence="screenshot">证据：主界面截图</span></article>' }
   };
   const { mkdirSync } = await import('node:fs');
   mkdirSync(partsDir, { recursive: true });

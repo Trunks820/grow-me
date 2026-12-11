@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>验收样例</title></head><body>
+<main data-task-record data-revision="r1 · 样例">
+  <section id="design-view">
+    <h2>设计方案</h2>
+    <p id="R1" data-kind="requirement">报名后能看到回执。</p>
+  </section>
+  <section id="plan-view">
+    <h2>开发清单</h2>
+    <article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1 AC2">
+      <h3>报名回执</h3><p data-field="goal">报名成功后发一条站内回执。</p>
+      <span data-field="status" data-status="planned">还没开始</span>
+    </article>
+  </section>
+  <section id="acceptance-view">
+    <h2>验收标准</h2>
+    <table><tbody>
+      <tr id="AC1" data-kind="criterion" data-requirements="R1">
+        <th scope="row">报名后回执写进数据库</th>
+        <td>运行 <code>npm run check:receipt</code>。</td>
+        <td>输出最后一行是「回执 1 条」。<br><span data-field="evidence" data-evidence="output">证据：命令输出</span></td>
+        <td><span data-field="status" data-status="unverified">还没验</span></td>
+      </tr>
+      <tr id="AC2" data-kind="criterion" data-requirements="R1" data-checker="human">
+        <th scope="row">报名人在站内消息看到回执</th>
+        <td>用测试账号报名，再打开站内消息。</td>
+        <td>第一条消息标题是「报名成功」，正文有活动名称和报名日期。</td>
+        <td><span data-field="status" data-status="unverified">还没验</span></td>
+      </tr>
+    </tbody></table>
+  </section>
+</main>
+</body></html>

@@ -214,9 +214,12 @@ function validateHandoff(file, tree, jobId) {
   });
   if (!report.valid) throw Error(report.errors.join('；'));
   return {
-    project: tree.topic,
-    upstream_source: `grow-me session ${tree.session_id} / revision ${tree.revision}`,
-    packs: report.packs
+    manifest: {
+      project: tree.topic,
+      upstream_source: `grow-me session ${tree.session_id} / revision ${tree.revision}`,
+      packs: report.packs
+    },
+    warnings: report.warnings ?? []
   };
 }
 
@@ -272,13 +275,16 @@ async function main() {
   if (!preview && basename(file).toLowerCase() === 'task.manifest.json')
     throw Error('方案路径不能与交接清单同名');
   mkdirSync(dirname(file), { recursive: true });
+  let acceptanceWarnings = [];
   try {
     if (!existing) writeFileSync(temp, result.html, 'utf8');
     if (preview) {
       for (const id of result.ready_chapters)
         validateDocument(temp, tree, status.job_id, { partial: true, chapterId: id });
     } else {
-      const manifest = validateHandoff(existing ? file : temp, tree, status.job_id);
+      const handoff = validateHandoff(existing ? file : temp, tree, status.job_id);
+      const { manifest } = handoff;
+      acceptanceWarnings = handoff.warnings;
       writeFileSync(manifestTemp, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
       if (online) current = await checkCurrent();
     }
@@ -294,7 +300,7 @@ async function main() {
       current?.chapters.filter(c => c.status === 'ready').map(c => c.id)
     ),
     newlyPublished = [],
-    warnings = [];
+    warnings = [...acceptanceWarnings];
   try {
     if (online)
       for (const id of preview ? result.ready_chapters : []) {
