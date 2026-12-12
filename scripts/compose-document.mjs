@@ -141,7 +141,7 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   const decisions = pendingList(pendingQuestions(status, chapterParts, tree, design)) + (design?.decisions ?? '');
   // The core ideas card opens the design view, ahead of the chapters.
   const designPart = design?.html ?? pending;
-  const ideasCard = designPart.match(/<section\b[^>]*\bdata-kind="ideas"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+  const ideasCard = designPart.match(/<section\b[^>]*\bdata-kind=(["']?)ideas\1[\s>][^>]*>?[\s\S]*?<\/section>/)?.[0] ?? '';
   const designHtml = ideasCard + chapterHtml + designPart.replace(ideasCard, '');
   const plan = views.get('plan')?.html ?? pending;
   const acceptance = acceptanceTable(views.get('acceptance')?.html ?? pending);

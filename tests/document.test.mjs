@@ -546,12 +546,16 @@ test('an unanswered core-ideas question marks the ideas as not seen instead of h
   }
   const ideas = ['只记下次怎么做。', '宁少勿滥。', '放在看得见的地方。']
     .map((line, n) => `<li data-kind="idea" id="I${n + 1}" data-sources="${decisionId('a')}">${line}</li>`).join('');
-  s.put('design', 'design', `<section data-kind="ideas" id="core-ideas-card" data-confirmed="false"><h3>核心想法 <span class="question-origin">AI 归纳，你还没看过</span></h3><ol>${ideas}</ol></section>
+  s.put('design', 'design', `<section data-kind='ideas' id='core-ideas-card' data-confirmed='false'><h3>核心想法 <span class="question-origin">AI 归纳，你还没看过</span></h3><ol>${ideas}</ol></section>
     <p data-kind="requirement" id="R1">报名后发送通知</p>
     <ul><li data-kind="question" id="Q1">谁维护<strong>通知模板</strong>？</li><li data-kind="question" id="Q2">谁确认交付日期？</li></ul>`);
   await s.assemble();
   const manifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
   assert.equal(manifest.core_ideas.confirmed, false);
   assert.ok(!manifest.packs.flatMap(({ open_questions }) => open_questions).some(question => question.startsWith('核心想法')));
-  assert.doesNotMatch(readFileSync(s.file, 'utf8'), /data-kind="question"[^>]*>[^<]*<[^>]*>[^<]*<\/span> <a[^>]*>核心想法/);
+  const page = readFileSync(s.file, 'utf8');
+  assert.doesNotMatch(page, /data-kind="question"[^>]*>[^<]*<[^>]*>[^<]*<\/span> <a[^>]*>核心想法/);
+  // The card opens the design view in either quoting, and the transcript says what the empty answer means.
+  assert.ok(page.indexOf("data-kind='ideas'") < page.indexOf('class="chapter"'));
+  assert.match(page, /核心想法：我归纳了 3 条，改哪条直接写，没意见回「行」。<\/span> <span class="question-origin">没答，核心想法标了没看过<\/span>/);
 });

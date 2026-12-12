@@ -131,7 +131,7 @@ export function renderChapter(status, tree, chapterId, explanation, { title } = 
         ? ''
         : ` id="${escape(decisionId(node.id))}" data-kind="decision"${supersededAttr}`,
       label = pending
-        ? ' <span class="question-origin">待定</span>'
+        ? ` <span class="question-origin">${node.id === CORE_IDEAS_NODE ? '没答，核心想法标了没看过' : '待定'}</span>`
         : unsettledFollowup
           ? ' <span class="question-origin">追问未定</span>'
           : '';
