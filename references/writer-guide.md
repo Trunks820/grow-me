@@ -79,7 +79,17 @@ List the confirmed interview answers each work item relies on in `data-decisions
 </section>
 ```
 
-这几条以最后一轮「核心想法」那道题的回答为准：用户回「行」就照题面写，改了哪条就照改的写。用户没答到这道题就出方案时，照样归纳写进卡片，在卡片上加 `data-confirmed="false"`，标题后面写 `<span class="question-origin">AI 归纳，你还没看过</span>`。
+卡片写在 `view:design` 的 html 里，组装时会挪到设计方案最前面、各章之前。
+
+这几条来自最后一轮的「核心想法」那道题。这道题的节点 `id` 固定写 `core-ideas`，`input` 是 `text`，题面像这样：
+
+```text
+核心想法：我从你的回答里归纳了 4 条，loop 做每个包都会带着。这是 AI 归纳的，改哪条直接写，没意见回「行」。
+1. 错题本只记「下次怎么做」。（出自第 2、5 题）
+2. ……
+```
+
+`rationale` 写「决定 loop 每个包都要守住的几条」。卡片以回答为准：用户回「行」就照题面写，改了哪条就照改的写。用户没答到这道题就出方案时，这道题不算待定的题，照样归纳写进卡片，在卡片上加 `data-confirmed="false"`，标题后面写 `<span class="question-origin">AI 归纳，你还没看过</span>`。还没有已定回答可以引用时（比如第一轮就出方案），不写这张卡片，交接只多一条提醒。
 
 交接时，清单顶层多一个 `core_ideas`。它带 `confirmed`、每条的 `id`、`text`、`sources`，以及改动记录 `changes`。loop 把这几条原样放进每个包的开发和审查任务书。没有这张卡片的方案照样能交接，只多一条提醒。
 

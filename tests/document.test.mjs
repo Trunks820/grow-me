@@ -528,4 +528,30 @@ test('the exported manifest carries the core ideas next to the packs', async t =
     items: lines.map((text, n) => ({ id: `I${n + 1}`, text, sources: [decisionId('a')] })),
     changes: []
   });
+  // The card opens the design view, ahead of the chapters.
+  const page = readFileSync(s.file, 'utf8');
+  assert.ok(page.indexOf('data-kind="ideas"') < page.indexOf('class="chapter"'));
+});
+
+test('an unanswered core-ideas question marks the ideas as not seen instead of holding up the loop', async t => {
+  const s = handoffFixture(t, frozen => {
+    frozen.nodes[0].answer = { option_ids: [], text: '只记下次怎么做' };
+    frozen.nodes.push({ ...frozen.nodes[0], id: 'core-ideas', question: '核心想法：我归纳了 3 条，改哪条直接写，没意见回「行」。',
+      depends_on: [], answer: { option_ids: [], text: '', deferred: true } });
+  });
+  for (const { id } of s.status.source.chapters) {
+    const { chapter_id, title, deferred_questions, html } = renderChapter(s.status, s.frozen, id, '<p>章节说明</p>');
+    assert.ok(!(deferred_questions ?? []).some(question => question.startsWith('核心想法')));
+    s.put(`chapter-${id}`, 'chapter', html, { chapter_id, title, ...(deferred_questions && { deferred_questions }) });
+  }
+  const ideas = ['只记下次怎么做。', '宁少勿滥。', '放在看得见的地方。']
+    .map((line, n) => `<li data-kind="idea" id="I${n + 1}" data-sources="${decisionId('a')}">${line}</li>`).join('');
+  s.put('design', 'design', `<section data-kind="ideas" id="core-ideas-card" data-confirmed="false"><h3>核心想法 <span class="question-origin">AI 归纳，你还没看过</span></h3><ol>${ideas}</ol></section>
+    <p data-kind="requirement" id="R1">报名后发送通知</p>
+    <ul><li data-kind="question" id="Q1">谁维护<strong>通知模板</strong>？</li><li data-kind="question" id="Q2">谁确认交付日期？</li></ul>`);
+  await s.assemble();
+  const manifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  assert.equal(manifest.core_ideas.confirmed, false);
+  assert.ok(!manifest.packs.flatMap(({ open_questions }) => open_questions).some(question => question.startsWith('核心想法')));
+  assert.doesNotMatch(readFileSync(s.file, 'utf8'), /data-kind="question"[^>]*>[^<]*<[^>]*>[^<]*<\/span> <a[^>]*>核心想法/);
 });

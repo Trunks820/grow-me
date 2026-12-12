@@ -23,6 +23,10 @@ const escape = value =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
 // Work items cite confirmed answers by this ID in data-decisions.
+// The last-round question that confirms the core ideas. Left unanswered it marks the ideas as not seen
+// instead of becoming an open question for the loop.
+export const CORE_IDEAS_NODE = 'core-ideas';
+
 export const decisionId = id =>
   /^[a-z\d_-]+$/i.test(id) ? 'decided-' + id : 'decided~' + chapterAnchor(id);
 // Expected confirmed decisions as chapter rendering emits them, keyed by decision ID.
@@ -131,7 +135,7 @@ export function renderChapter(status, tree, chapterId, explanation, { title } = 
         : unsettledFollowup
           ? ' <span class="question-origin">追问未定</span>'
           : '';
-    if (pending) deferredQuestions.push(node.question);
+    if (pending && node.id !== CORE_IDEAS_NODE) deferredQuestions.push(node.question);
     return `<section data-source-node="${escape(node.id)}"${state}${decision}><p><strong>问</strong> <span data-field="question">${escape(node.question)}</span>${label}</p>${options}${note}${followup}</section>`;
   });
   const movedNotice =

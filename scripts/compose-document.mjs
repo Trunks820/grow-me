@@ -5,7 +5,7 @@ import { isDeferred } from '../assets/answers.mjs';
 import { chapterAnchor } from '../assets/topics.mjs';
 import { validateDocument } from './document.mjs';
 import { readTaskHtml } from './read-task.mjs';
-import { expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
+import { CORE_IDEAS_NODE, expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
 import { hasHtmlDecisionContract, taskDefinitions, validateTask } from './validate-task.mjs';
 
 const escape = value =>
@@ -18,7 +18,7 @@ const partError = (file, detail) =>
 const frozenQuestions = tree =>
   new Map(
     (tree?.nodes ?? [])
-      .filter(node => isDeferred(node.answer))
+      .filter(node => isDeferred(node.answer) && node.id !== CORE_IDEAS_NODE)
       .map(node => [node.id, node.question])
   );
 const questionId = id =>
@@ -139,7 +139,10 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
     `<article id="${anchor}" class="chapter"${part ? ' data-chapter-ready="true"' : ''}><h3>${title}</h3>${part?.html ?? pending}</article>`
   ).join('\n');
   const decisions = pendingList(pendingQuestions(status, chapterParts, tree, design)) + (design?.decisions ?? '');
-  const designHtml = chapterHtml + (design?.html ?? pending);
+  // The core ideas card opens the design view, ahead of the chapters.
+  const designPart = design?.html ?? pending;
+  const ideasCard = designPart.match(/<section\b[^>]*\bdata-kind="ideas"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+  const designHtml = ideasCard + chapterHtml + designPart.replace(ideasCard, '');
   const plan = views.get('plan')?.html ?? pending;
   const acceptance = acceptanceTable(views.get('acceptance')?.html ?? pending);
   const definitions = taskDefinitions(decisions + designHtml + plan + acceptance);
