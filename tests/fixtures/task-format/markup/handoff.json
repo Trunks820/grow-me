@@ -6,6 +6,9 @@
   "work_entries": 1,
   "revision": "中文 ©",
   "limits": "Structural links only; not business completeness or executed acceptance.",
+  "warnings": [
+    "没有核心想法：设计方案开头可以写 3–5 条（见写作指引），loop 会把它们带进每个包的任务书"
+  ],
   "packs": [
     {
       "id": "W1",

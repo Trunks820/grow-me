@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>核心想法样例</title></head><body>
+<main data-task-record data-revision="r1 · 样例">
+  <section id="design-view">
+    <h2>设计方案</h2>
+    <section data-kind="ideas" id="core-ideas">
+      <h3>核心想法</h3>
+      <ol>
+        <li data-kind="idea" id="I1" data-sources="decided-scope"><strong>错题本只记「下次怎么做」。</strong>能变成下次照着做的规矩才进错题本。（出自第 1 题）</li>
+        <li data-kind="idea" id="I2" data-sources="decided-scope decided-pick"><strong>宁少勿滥。</strong>对不上的规矩比没有还糟。（出自第 1、2 题）</li>
+        <li data-kind="idea" id="I3" data-sources="decided-place"><strong>放在人看得见的地方。</strong>跟代码一起进仓库。（出自第 3 题）</li>
+        <li data-kind="idea" id="I4" data-sources="decided-pick"><strong>不自动销账。</strong>规矩一直有效，直到有人停用。（出自第 2 题）</li>
+      </ol>
+    </section>
+    <p id="R1" data-kind="requirement">错题本放进项目仓库。</p>
+    <article id="topic-scope">
+      <section data-source-node="scope" id="decided-scope" data-kind="decision"><p><strong>问</strong> <span data-field="question">错题本记什么？</span></p><p><strong>你选</strong></p><ul><li data-field="choice">只记下次怎么做</li></ul></section>
+      <section data-source-node="pick" id="decided-pick" data-kind="decision"><p><strong>问</strong> <span data-field="question">怎么挑？</span></p><p><strong>你选</strong></p><ul><li data-field="choice">只挑对得上的</li></ul></section>
+      <section data-source-node="place" id="decided-place" data-kind="decision"><p><strong>问</strong> <span data-field="question">放哪？</span></p><p><strong>你选</strong></p><ul><li data-field="choice">放进仓库</li></ul></section>
+    </article>
+  </section>
+  <section id="plan-view">
+    <h2>开发清单</h2>
+    <article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1">
+      <h3>卡片放进仓库</h3><p data-field="goal">每条规矩写成仓库里的一张卡片。</p>
+      <span data-field="status" data-status="planned">还没开始</span>
+    </article>
+  </section>
+  <section id="acceptance-view">
+    <h2>验收标准</h2>
+    <table><tbody>
+      <tr id="AC1" data-kind="criterion" data-requirements="R1">
+        <th scope="row">卡片在仓库里</th>
+        <td>运行 <code>git ls-files loop-lessons</code>。</td>
+        <td>列出一张 P001 开头的卡片。<br><span data-field="evidence" data-evidence="output">证据：命令输出</span></td>
+        <td><span data-field="status" data-status="unverified">还没验</span></td>
+      </tr>
+    </tbody></table>
+  </section>
+</main>
+</body></html>

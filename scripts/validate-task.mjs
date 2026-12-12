@@ -27,9 +27,14 @@ const relations = [
   ['depends', workKinds],
   ['questions', new Set(['question'])],
   ['decisions', new Set(['decision'])],
-  ['superseded-by', new Set(['decision'])]
+  ['superseded-by', new Set(['decision'])],
+  ['sources', new Set(['decision'])]
 ];
 const decisionFields = new Set(['question', 'choice', 'answer', 'followup']);
+// One line of the core ideas' change record: what it said, what it says now, and why.
+const ideaChangeFields = new Set(['from', 'to', 'why']);
+export const CORE_IDEAS_MIN = 3;
+export const CORE_IDEAS_MAX = 5;
 // What a criterion hands over as proof, written in its 「应该看到」 cell.
 export const evidenceTypes = ['output', 'screenshot', 'log', 'file'];
 // Words that describe a feeling instead of something a checker can see. Text in quotes, such as a button name, is skipped.
@@ -90,7 +95,8 @@ function readRecord(html) {
       }
       if (visible && field !== 'effects' && Object.hasOwn(attrs, 'data-kind')) {
         attrs._text = {
-          body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: [], followup: []
+          body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: [], followup: [],
+          from: [], to: [], why: []
         };
         attrs._chapterAnchor = chapterAnchor;
         attrs._evidence = [];
@@ -125,6 +131,8 @@ function readRecord(html) {
         } else if (kind(owner) === 'decision' && field === 'body' && decisionFields.has(attrs['data-field'])) {
           field = attrs['data-field'];
           if (field === 'choice') owner._text.choice.push([]);
+        } else if (kind(owner) === 'idea-change' && field === 'body' && ideaChangeFields.has(attrs['data-field'])) {
+          field = attrs['data-field'];
         } else if (workKinds.has(kind(owner))) {
           if (attrs['data-field'] === 'goal') field = 'goal';
           else if (field === 'body' && headings.has(tag) && !text(owner, 'title')) field = 'title';
@@ -400,6 +408,9 @@ export function validateTask(
     if (questions.get(id) !== normalizeTaskSpace(question))
       errors.push(`${id}: missing or changed frozen question`);
   }
+  const coreIdeas = readCoreIdeas(entries, errors);
+  if (handoff && !coreIdeas)
+    warnings.push(`没有核心想法：设计方案开头可以写 ${CORE_IDEAS_MIN}–${CORE_IDEAS_MAX} 条（见写作指引），loop 会把它们带进每个包的任务书`);
   const packs =
     handoff && !errors.length ? manifestPacks(work, questions, decisions, index, errors) : null;
   return {
@@ -411,7 +422,41 @@ export function validateTask(
     revision: revisions.length === 1 ? revisions[0] : null,
     limits: 'Structural links only; not business completeness or executed acceptance.',
     ...(warnings.length && { warnings }),
-    ...(handoff && !errors.length && { packs })
+    ...(handoff && !errors.length && { packs }),
+    ...(handoff && !errors.length && coreIdeas && { core_ideas: coreIdeas })
+  };
+}
+
+// The 3–5 things that matter most, each traced to confirmed answers, plus how they changed.
+function readCoreIdeas(entries, errors) {
+  const ideas = entries.filter(entry => kind(entry) === 'idea');
+  const changes = entries.filter(entry => kind(entry) === 'idea-change');
+  const cards = entries.filter(entry => kind(entry) === 'ideas');
+  if (!ideas.length && !changes.length && !cards.length) return null;
+  if (cards.length > 1) errors.push('核心想法只能有一张卡片（data-kind="ideas"）');
+  if (ideas.length < CORE_IDEAS_MIN || ideas.length > CORE_IDEAS_MAX)
+    errors.push(`核心想法要 ${CORE_IDEAS_MIN}–${CORE_IDEAS_MAX} 条，现在是 ${ideas.length} 条`);
+  for (const idea of ideas) {
+    const name = entryId(idea) || '(missing id)';
+    if (!text(idea, 'body')) errors.push(`${name}: 核心想法是空的`);
+    if (!refs(idea, 'sources').length)
+      errors.push(`${name} 没写出自哪几题：加 data-sources，写上页面里已定回答的编号`);
+  }
+  for (const change of changes) {
+    const name = entryId(change) || '(missing id)';
+    if (!text(change, 'from') || !text(change, 'to') || !text(change, 'why'))
+      errors.push(`${name}: 核心想法的改动要写清原来、现在和为什么改`);
+  }
+  return {
+    confirmed: cards[0]?.['data-confirmed'] !== 'false',
+    items: ideas.map(idea => ({ id: entryId(idea), text: text(idea, 'body'), sources: refs(idea, 'sources') })),
+    changes: changes.map(change => ({
+      id: entryId(change),
+      from: text(change, 'from'),
+      to: text(change, 'to'),
+      why: text(change, 'why'),
+      at: change['data-at'] || null
+    }))
   };
 }
 

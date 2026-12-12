@@ -217,6 +217,7 @@ function validateHandoff(file, tree, jobId) {
     manifest: {
       project: tree.topic,
       upstream_source: `grow-me session ${tree.session_id} / revision ${tree.revision}`,
+      ...(report.core_ideas && { core_ideas: report.core_ideas }),
       packs: report.packs
     },
     warnings: report.warnings ?? []

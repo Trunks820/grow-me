@@ -66,6 +66,29 @@ Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work i
 
 List the confirmed interview answers each work item relies on in `data-decisions="decided-channel decided-timing"`. `render-chapter.mjs` gives every confirmed answer in the chapter transcript an ID: `decided-<node-id>` when the node ID contains only ASCII letters, digits, `_` and `-`, otherwise the generated ID shown in the preview. Deferred and unclear answers get none. The manifest copies each linked answer's question, selected options and verbatim note into that pack's `decisions`, and final assembly rejects an answer that no longer matches the frozen tree. Unlinked confirmed answers go to the first work item without dependencies.
 
+## 核心想法
+
+设计方案最前面放一张核心想法卡片：3–5 条「这件事最要紧的是什么、为什么」。每条先加粗写一句话，再写为什么，最后写出自第几题。用 `data-sources` 写这条依据的已定回答编号，跟开发项的 `data-decisions` 用同一套 `decided-…` 编号。
+
+```html
+<section data-kind="ideas" id="core-ideas">
+  <h3>核心想法</h3>
+  <ol>
+    <li data-kind="idea" id="I1" data-sources="decided-scope decided-record"><strong>错题本只记「下次怎么做」。</strong>这次哪里错了归审查记录管，能变成下次照着做的规矩才进错题本。（出自第 2、5 题）</li>
+  </ol>
+</section>
+```
+
+交接时，清单顶层多一个 `core_ideas`。它带 `confirmed`、每条的 `id`、`text`、`sources`，以及改动记录 `changes`。loop 把这几条原样放进每个包的开发和审查任务书。没有这张卡片的方案照样能交接，只多一条提醒。
+
+方案定下以后改主意，就改卡片里那一条，再在卡片里追加一行改动记录。旧记录不删：
+
+```html
+<ul>
+  <li data-kind="idea-change" id="IC1" data-at="2026-12-20">原来：<span data-field="from">……</span> → 现在：<span data-field="to">……</span>，因为 <span data-field="why">……</span></li>
+</ul>
+```
+
 ## 验收怎么写
 
 验收是交给开发和审查的合同：另一个 AI 只拿到这一行和项目的说明书，就能照着做完并交回证据，不用回头问人「怎么启动、点哪里」。

@@ -361,7 +361,7 @@ test('localized status, question labels and criterion rows preserve the manifest
 });
 
 // Expected bytes were captured from the original CLIs, with LF in the fixtures. 0.3.2 added evidence tags to the
-// criteria and acceptance_details to the packs.
+// criteria and acceptance_details to the packs; 0.3.3 added the reminder for a handoff without core ideas.
 const taskFormatFixtures = fileURLToPath(new URL('./fixtures/task-format/', import.meta.url));
 for (const name of readdirSync(taskFormatFixtures).sort()) {
   test(`task format matches the original output for ${name}`, () => {
@@ -397,6 +397,8 @@ for (const name of readdirSync(taskFormatFixtures).sort()) {
   });
 }
 
+const noIdeas = '没有核心想法：设计方案开头可以写 3–5 条（见写作指引），loop 会把它们带进每个包的任务书';
+
 // The acceptance-writing rules: each criterion names its evidence, vague words are flagged, and the
 // handoff tells the loop what proves each criterion and who checks it.
 const acceptanceFixtures = fileURLToPath(new URL('./fixtures/acceptance/', import.meta.url));
@@ -418,8 +420,8 @@ test('a criterion without evidence cannot be handed over, while a plan only read
 test('vague words in a criterion are flagged without blocking, except inside quotes', () => {
   const { status, report } = handoffReport('ac-vague-words');
   assert.equal(status, 0);
-  assert.deepEqual(report.warnings, ['AC1 用了「顺利」：换成看得见的结果，比如具体的文字、数字或状态']);
-  assert.equal(handoffReport('ac-good').report.warnings, undefined);
+  assert.deepEqual(report.warnings, ['AC1 用了「顺利」：换成看得见的结果，比如具体的文字、数字或状态', noIdeas]);
+  assert.deepEqual(handoffReport('ac-good').report.warnings, [noIdeas]);
 });
 
 test('the handoff lists each criterion with its evidence and checker and keeps the criterion text', () => {
@@ -452,4 +454,78 @@ test('a table nested in an acceptance cell does not shift the evidence column', 
   const nested = good.replace('<td>运行 <code>npm run check:receipt</code>。</td>', '<td>运行 <code>npm run check:receipt</code>。<table><tr><td>附表</td></tr></table></td>');
   assert.notEqual(nested, good);
   assert.equal(validateTask(nested, { handoff: true }).valid, true);
+});
+
+// Core ideas: three to five lines traced to confirmed answers, handed to the loop beside the packs.
+const ideasPage = () => readFileSync(join(acceptanceFixtures, 'core-ideas.html'), 'utf8');
+
+test('core ideas go into the handoff with their sources, and a plan without them only gets a reminder', () => {
+  const { status, report } = handoffReport('core-ideas');
+  assert.equal(status, 0);
+  assert.equal(report.warnings, undefined);
+  assert.deepEqual(report.core_ideas, {
+    confirmed: true,
+    items: [
+      { id: 'I1', text: '错题本只记「下次怎么做」。能变成下次照着做的规矩才进错题本。（出自第 1 题）', sources: ['decided-scope'] },
+      { id: 'I2', text: '宁少勿滥。对不上的规矩比没有还糟。（出自第 1、2 题）', sources: ['decided-scope', 'decided-pick'] },
+      { id: 'I3', text: '放在人看得见的地方。跟代码一起进仓库。（出自第 3 题）', sources: ['decided-place'] },
+      { id: 'I4', text: '不自动销账。规矩一直有效，直到有人停用。（出自第 2 题）', sources: ['decided-pick'] }
+    ],
+    changes: []
+  });
+  const old = handoffReport('ac-good');
+  assert.equal(old.status, 0);
+  assert.deepEqual(old.report.warnings, [noIdeas]);
+  assert.equal(old.report.core_ideas, undefined);
+  // Only a handoff reminds; a plan that is only read stays quiet.
+  assert.equal(validateTask(readFileSync(join(acceptanceFixtures, 'ac-good.html'), 'utf8')).warnings, undefined);
+});
+
+test('core ideas need three to five lines, each traced to a confirmed answer on the page', () => {
+  const page = ideasPage();
+  const extra = [5, 6].map(n => `<li data-kind="idea" id="I${n}" data-sources="decided-pick">第 ${n} 条。</li>`).join('');
+  assert.deepEqual(validateTask(page.replace('</ol>', extra + '</ol>'), { handoff: true }).errors, ['核心想法要 3–5 条，现在是 6 条']);
+  const two = page.replace(/<li data-kind="idea" id="I[34]"[^\n]*\n/g, '');
+  assert.deepEqual(validateTask(two, { handoff: true }).errors, ['核心想法要 3–5 条，现在是 2 条']);
+  assert.deepEqual(validateTask(page.replace(' data-sources="decided-place"', ''), { handoff: true }).errors,
+    ['I3 没写出自哪几题：加 data-sources，写上页面里已定回答的编号']);
+  assert.deepEqual(validateTask(page.replace('data-sources="decided-place"', 'data-sources="decided-nowhere"'), { handoff: true }).errors,
+    ['I3: missing reference decided-nowhere']);
+  assert.deepEqual(validateTask(page.replace('data-sources="decided-place"', 'data-sources="R1"'), { handoff: true }).errors,
+    ['I3: wrong reference type R1']);
+});
+
+test('unconfirmed core ideas and their change record reach the handoff', () => {
+  const change = '<ul><li data-kind="idea-change" id="IC1" data-at="2026-12-20">原来：<span data-field="from">全部都记</span> → 现在：<span data-field="to">只记下次怎么做</span>，因为 <span data-field="why">草稿没人确认</span></li></ul>';
+  const page = ideasPage()
+    .replace('data-kind="ideas" id="core-ideas"', 'data-kind="ideas" id="core-ideas" data-confirmed="false"')
+    .replace('</ol>', '</ol>' + change);
+  const report = validateTask(page, { handoff: true });
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.core_ideas.confirmed, false);
+  assert.deepEqual(report.core_ideas.changes, [{ id: 'IC1', from: '全部都记', to: '只记下次怎么做', why: '草稿没人确认', at: '2026-12-20' }]);
+  assert.equal(report.core_ideas.items.length, 4);
+  assert.deepEqual(validateTask(page.replace('<span data-field="why">草稿没人确认</span>', ''), { handoff: true }).errors,
+    ['IC1: 核心想法的改动要写清原来、现在和为什么改']);
+});
+
+test('the exported manifest carries the core ideas next to the packs', async t => {
+  const s = handoffFixture(t, frozen => { frozen.nodes[0].answer = { option_ids: [], text: '只记下次怎么做' }; });
+  for (const { id } of s.status.source.chapters) {
+    const { chapter_id, title, deferred_questions, html } = renderChapter(s.status, s.frozen, id, '<p>章节说明</p>');
+    s.put(`chapter-${id}`, 'chapter', html, { chapter_id, title, ...(deferred_questions && { deferred_questions }) });
+  }
+  const lines = ['只记下次怎么做。', '宁少勿滥。', '放在看得见的地方。'];
+  const ideas = lines.map((line, n) => `<li data-kind="idea" id="I${n + 1}" data-sources="${decisionId('a')}">${line}</li>`).join('');
+  s.put('design', 'design', `<section data-kind="ideas" id="core-ideas"><h3>核心想法</h3><ol>${ideas}</ol></section>
+    <p data-kind="requirement" id="R1">报名后发送通知</p>
+    <ul><li data-kind="question" id="Q1">谁维护<strong>通知模板</strong>？</li><li data-kind="question" id="Q2">谁确认交付日期？</li></ul>`);
+  await s.assemble();
+  const manifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  assert.deepEqual(Object.keys(manifest), ['project', 'upstream_source', 'core_ideas', 'packs']);
+  assert.deepEqual(manifest.core_ideas, {
+    confirmed: true,
+    items: lines.map((text, n) => ({ id: `I${n + 1}`, text, sources: [decisionId('a')] })),
+    changes: []
+  });
 });
