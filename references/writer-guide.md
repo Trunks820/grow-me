@@ -79,9 +79,11 @@ List the confirmed interview answers each work item relies on in `data-decisions
 </section>
 ```
 
+这几条以最后一轮「核心想法」那道题的回答为准：用户回「行」就照题面写，改了哪条就照改的写。用户没答到这道题就出方案时，照样归纳写进卡片，在卡片上加 `data-confirmed="false"`，标题后面写 `<span class="question-origin">AI 归纳，你还没看过</span>`。
+
 交接时，清单顶层多一个 `core_ideas`。它带 `confirmed`、每条的 `id`、`text`、`sources`，以及改动记录 `changes`。loop 把这几条原样放进每个包的开发和审查任务书。没有这张卡片的方案照样能交接，只多一条提醒。
 
-方案定下以后改主意，就改卡片里那一条，再在卡片里追加一行改动记录。旧记录不删：
+方案定下以后改主意，就改卡片里那一条，再在卡片里追加一行改动记录。旧记录不删。用户看过、改过以后，去掉 `data-confirmed="false"` 和那个标记：
 
 ```html
 <ul>

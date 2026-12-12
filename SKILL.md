@@ -31,6 +31,7 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
    - **B. 做不到**：本条回复内每约 10 秒运行一次 `check.mjs`，直到收到用户事件。
    - 发现用户提交必须走 `check.mjs`（含 `--wait`）。直接读 `tree.json` 或 `curl /state` 不会向页面报到，超时后用户会看到 AI 暂停。出题或写作预计连续 3 分钟以上不发布、不查询时，按 runtime 开心跳，做完即停并短查。
 4. 中间出题只用 `/context`、必要时 `/state`，疑问记入「待核对」。预计最后一轮时，经 [计时入口](references/runtime.md#集中查代码) 集中查代码（`work.mjs` 自带心跳），先读仓库根目录的 `VERIFY.md`，没有就读 `AGENTS.md` 或 README 里的启动和测试命令，写验收时照抄；都没有就在「还没定的」记一条「缺怎么跑起来的说明」（[说明书模板](references/verify-template.md)）。无新问题时，先读合约的「Document handoff」、[内置写作指引](references/writer-guide.md)、[分章交付](references/progressive-writer.md)、`assets/writer-shell.html` 和已安装的 project-requirement-writer，再 offer。
+   - 预计最后一轮时加一道文字题「核心想法」：题面列从已答题里归纳的 3–5 条「最要紧的是什么、为什么」并注明出处，可改可回「行」；定稿以回答为准，没答到就出方案时标「AI 归纳，你还没看过」（[写法](references/writer-guide.md#核心想法)）。
    - 收到 `request_plan` 或查到 `plan_requested: true` 时，丢弃未发布题目，按当前答案准备 offer 并等待用户保存。
 5. 保存后用 `check.mjs` 回执的 `document.job_id` 执行 claim，不再新开代码调查。用 `render-chapter.mjs` 渲染冻结答案原话，AI 只写说明。**每写完一章，立刻运行 `compose-document.mjs --preview --url <local-url>` 发布成功，再写下一章。** 写法、编号、关联和定稿校验按写作指引与分章交付。交接只取方案与冻结访谈，不查代码、不估改动规模。
 6. 恢复后先运行 `check.mjs`，核对身份、实例和 revision；curl GET 不算轮询。服务不在时按 [恢复规则](references/runtime.md#恢复原会话) 从原文件重启后立即短查。
