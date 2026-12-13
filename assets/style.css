@@ -1269,6 +1269,37 @@ body.note-open #card:not([data-scene='questions']) {
   visibility: hidden;
 }
 
+#review-picker {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 52px #2f2c2621;
+  border-radius: 20px;
+  margin: auto;
+  padding: clamp(16px, 5vw, 28px);
+  width: min(440px, calc(100% - 24px));
+  max-height: 92dvh;
+  overflow: auto;
+  font: 14px/1.6 var(--sans);
+}
+#review-picker::backdrop { background: rgb(40 33 22 / 24%); }
+#review-picker h2 { font: 22px/1.4 var(--serif, serif); margin: 0 0 4px; }
+#review-picker p { margin: 6px 0 14px; color: var(--text-2); font-size: 13px; }
+#review-picker button:not(.primary) { margin: 10px 14px 0 0; font-size: 13px; }
+#review-picker .primary { width: 100%; }
+#review-picker .review-option, #review-picker .review-reuse,
+#review-picker .review-model { display: flex; align-items: center; gap: 8px; padding: 10px 0; }
+#review-picker .review-option { border-bottom: 1px solid var(--line); cursor: pointer; }
+#review-picker small { margin-left: auto; color: var(--text-2); font-size: 12px; }
+#review-picker .review-option:has(:disabled) { color: var(--text-3); cursor: default; }
+#review-picker input { accent-color: #4d684c; }
+#review-picker input[type='text'] {
+  flex: 1; min-width: 0; padding: 7px; border: 1px solid var(--line);
+  border-radius: 7px; color: var(--ink); background: #fff9;
+}
+#review-picker .review-reuse { padding: 4px 0; }
+#review-picker .review-warning { color: #934824; }
+
 /* Waiting scene */
 #card .growth-status,
 #card .wait-elapsed {

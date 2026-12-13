@@ -1,0 +1,68 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { InputError } from './model.mjs';
+import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
+
+const tools = ['codex', 'claude', 'dsh', 'agy', 'grok'];
+const validModel = label => typeof label === 'string' &&
+  /^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(label) && defaultRedactor.redactString(label) === label;
+const check = (ok, message = '选择已变化，请刷新后再试。') => {
+  if (!ok) throw new InputError(message, 409);
+};
+
+export const requestKey = session => createHash('sha256').update('grow-me/' + session).digest('hex').slice(0, 24);
+
+// Only session-bound preferences may travel with the task. Never export a command or a path.
+export function reviewPreference(choice, session) {
+  if (!choice?.remember || choice.stage !== 'reviewed') return null;
+  return {
+    request: requestKey(session), host: choice.host, tool: choice.tool, model: choice.model,
+    fingerprint: choice.fingerprint, ...(choice.hostModel && { host_model: choice.hostModel })
+  };
+}
+
+export function changeReviewer(current, data, fromHost) {
+  const { stage, ticket, host } = current;
+  check(data.ticket === ticket);
+  const next = { ticket: randomUUID(), hostModel: current.hostModel };
+  if (!fromHost) {
+    if (data.action === 'refresh') {
+      check(['pick', 'ready', 'chosen'].includes(stage));
+      return { ...next, stage: 'discover' };
+    }
+    if (data.action === 'host') {
+      check(stage === 'pick' && !host && tools.includes(data.host));
+      return { ...next, stage: 'discover', explicitHost: data.host };
+    }
+    check(data.action === 'choose' && stage === 'pick' && host && data.tool !== host);
+    check(current.options.some(o => o.tool === data.tool && o.ready), '请选择已登录且支持只读审查的工具。');
+    check(validModel(data.model), '请填写模型名或模型别名。');
+    check(data.model.toLowerCase() !== current.hostModel?.toLowerCase(), '与当前助手模型相同，请改选。');
+    return {
+      ...next, stage: 'chosen', host, tool: data.tool, model: data.model,
+      remember: data.remember === true, explicitHost: current.explicitHost
+    };
+  }
+  if (data.action === 'catalog') {
+    check(['discover', 'chosen', 'ready'].includes(stage));
+    check((data.host === null || tools.includes(data.host)) && Array.isArray(data.options) &&
+      (!data.hostModel || validModel(data.hostModel)));
+    const options = tools.filter(tool => tool !== data.host).flatMap(tool => {
+      const o = data.options.find(entry => entry?.tool === tool);
+      if (!o || !data.host) return [];
+      const readOnly = ['claude', 'codex'].includes(tool) && o.readOnly === true;
+      return [{ tool, readOnly, ready: readOnly && o.authorized === true }];
+    });
+    return { ...next, stage: 'pick', host: data.host, hostModel: data.hostModel, options, explicitHost: current.explicitHost,
+      invalidated: stage !== 'discover' };
+  }
+  if (data.action === 'ready') {
+    check(stage === 'chosen' && typeof data.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(data.fingerprint));
+    return { ...current, ...next, stage: 'ready', fingerprint: data.fingerprint };
+  }
+  if (data.action === 'begin') {
+    check(stage === 'ready');
+    return { ...current, ...next, stage: 'running' };
+  }
+  check(stage === 'running' && data.action === 'reviewed');
+  return { ...current, ...next, stage: 'reviewed' };
+}

@@ -171,6 +171,8 @@ export class InterviewProgress {
       sequence: this.log?.sequence ?? this.sequence,
       plan_requested: tree.status === 'active' && this.planRequested,
       ...(tree.status === 'active' && this.log?.gapCheck ? { gap_check: this.gapCheck } : {}),
+      ...(this.gapCheck === 'checking' && tree.status === 'active'
+        ? { reviewer: this.log.reviewer ?? { stage: 'discover', ticket: 'initial' } } : {}),
       stage: offered
         ? 'waiting_for_save'
         : waiting

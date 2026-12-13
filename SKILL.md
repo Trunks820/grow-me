@@ -33,8 +33,9 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
 4. 中间出题只用 `/context`、必要时 `/state`，疑问记入「待核对」。预计最后一轮时，经 [计时入口](references/runtime.md#集中查代码) 集中查代码（`work.mjs` 自带心跳），先读仓库根目录的 `VERIFY.md`，没有就读 `AGENTS.md` 或 README 里的启动和测试命令，写验收时照抄；都没有就在「还没定的」记一条「缺怎么跑起来的说明」（[说明书模板](references/verify-template.md)）。无新问题时，先读合约的「Document handoff」、[内置写作指引](references/writer-guide.md)、[分章交付](references/progressive-writer.md)、`assets/writer-shell.html` 和已安装的 project-requirement-writer，再 offer。
    - 预计最后一轮时加一道 id 为 `core-ideas` 的文字题「核心想法」：题面列从已答题里归纳的 3–5 条「最要紧的是什么、为什么」并注明出处，可改可回「行」；定稿以回答为准，没答到就出方案时标「AI 归纳，你还没看过」（[写法](references/writer-guide.md#核心想法)）。
    - 收到 `request_plan` 或查到 `plan_requested: true` 时，丢弃未发布题目，按当前答案准备 offer 并等待用户保存。
-   - 其余情况仅当短查回执出现 `gap_check: "enabled"` 且正准备 offer，或出现 `gap_check: "checking"`（含用户点击「AI 查漏一次」）时，先按[保存前查漏](references/gap-check.md)处理。只做一次独立检查，最多集中补问一轮。恢复也看此字段。查漏不代替用户保存。
+   - 其余情况仅当短查回执出现 `gap_check: "enabled"` 且正准备 offer，或出现 `gap_check: "checking"`（含用户点击「AI 查漏一次」）时，按[保存前查漏](references/gap-check.md)处理。继续使用 `check.mjs` 让网页列出候选，等待用户选择。只有 `reviewer.stage: "ready"` 且获准后才按所选工具查漏。不能默认派同模型子助手。最多集中补问一轮，仍由用户保存。
 5. 保存后用 `check.mjs` 回执的 `document.job_id` 执行 claim，不再新开代码调查。用 `render-chapter.mjs` 渲染冻结答案原话，AI 只写说明。**每写完一章，立刻运行 `compose-document.mjs --preview --url <local-url>` 发布成功，再写下一章。** 写法、编号、关联和定稿校验按写作指引与分章交付。交接只取方案与冻结访谈，不查代码、不估改动规模。
 6. 恢复后先运行 `check.mjs`，核对身份、实例和 revision；curl GET 不算轮询。服务不在时按 [恢复规则](references/runtime.md#恢复原会话) 从原文件重启后立即短查。
+7. 若生成的 `task.manifest.json` 有 `reviewer_preference`，后续方案或代码审查前用 `node scripts/reviewer.mjs --handoff <清单路径>` 复核，按[查漏与交接](references/gap-check.md)处理。只保留本次选择，不自动派发或修改 Loop 路由。
 
 只在开发 grow-me 本身时读 [验证与计时](references/verification.md) 和 [视觉规范](references/VISUAL-SPEC.md)。保留真实失败与未测项；CLI 安装成功、受控浏览器通过都不等于另一个助手真跑通过。

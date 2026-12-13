@@ -30,6 +30,7 @@ import { assistantConnection, assistantSilenceSeconds } from '../assets/presenta
 import { gapCheckContext, interviewContext } from './context.mjs';
 import { recommendationView } from './recommendations.mjs';
 import { RuntimeLog } from './runtime-log.mjs';
+import { changeReviewer, reviewPreference } from './review-choice.mjs';
 
 // Chromium main: net/base/port_util.cc kRestrictedPorts, copied 2026-11-19 (excluding 0).
 const BROWSER_RESTRICTED_PORTS = new Set([
@@ -207,6 +208,8 @@ async function serve(arg, output) {
       return;
     }
     if (status !== 'checking') throw new InputError('当前没有进行中的查漏。', 409);
+    if (['ask', 'clear'].includes(data.action) && runtimeLog.reviewer?.stage !== 'reviewed')
+      throw new InputError('尚未取得所选审查者的结果，可以跳过或标记不可用。', 409);
     if (data.action === 'ask') {
       if (!Array.isArray(data.nodes) || data.nodes.length < 1 || data.nodes.length > 3)
         throw new InputError('查漏只补问一轮，每轮 1–3 题。');
@@ -217,6 +220,7 @@ async function serve(arg, output) {
         throw new InputError('未知查漏操作。');
       runtimeLog.recordGapCheck(data.action === 'skip' ? 'skipped' : data.action, tree.revision);
       documents.control({ action: 'offer', expected_revision: tree.revision });
+      if (data.action === 'skip') progress.userEvent('reviewer');
     }
     progress.renewWorkLease();
   }
@@ -394,8 +398,13 @@ async function serve(arg, output) {
         req.on('close', () => sseClients.delete(res));
         return;
       }
-      if (req.method === 'GET' && url.pathname === '/document/status')
-        return json(res, 200, documents.status());
+      if (req.method === 'GET' && url.pathname === '/document/status') {
+        const status = documents.status();
+        const preference = reviewPreference(runtimeLog.reviewer, tree.session_id);
+        if (preference && ['asked', 'clear'].includes(runtimeLog.gapCheck?.status))
+          status.reviewer_preference = preference;
+        return json(res, 200, status);
+      }
       if (req.method === 'GET' && url.pathname === '/progress') {
         res.writeHead(200, {
           'content-type': 'application/json; charset=utf-8',
@@ -520,8 +529,9 @@ async function serve(arg, output) {
       if (req.method === 'GET' && url.pathname === '/context')
         return json(res, 200, interviewContext(tree));
       if (req.method === 'GET' && url.pathname === '/gap-check') {
-        if (tree.status !== 'active' || progress.gapCheck !== 'checking')
-          throw new InputError('当前没有进行中的查漏。', 409);
+        if (tree.status !== 'active' || progress.gapCheck !== 'checking' ||
+            !['ready', 'running', 'reviewed'].includes(runtimeLog.reviewer?.stage))
+          throw new InputError('请先选择并核对审查者。', 409);
         return json(res, 200, gapCheckContext(tree));
       }
       if (req.method === 'GET' && url.pathname === '/wait') {
@@ -698,6 +708,18 @@ async function serve(arg, output) {
         }
         if (!(url.pathname === '/document/control' && data.action === 'close'))
           assertWritable(tree);
+        if (url.pathname === '/reviewer' || url.pathname === '/ai/reviewer') {
+          const fromHost = url.pathname === '/ai/reviewer';
+          const current = progress.status().reviewer;
+          if (!current || data.expected_revision !== tree.revision ||
+              (fromHost && (req.headers.origin || data.expected_instance_id !== instanceId)))
+            throw new InputError('查漏状态已变，请重新短查。', 409);
+          const next = changeReviewer(current, data, fromHost);
+          runtimeLog.recordReviewer(next, tree.revision);
+          if (!fromHost) progress.userEvent('reviewer');
+          broadcastChange('reviewer');
+          return json(res, 200, { reviewer: next });
+        }
         if (url.pathname === '/gap-check') {
           gapCheck(data);
           return json(res, 200, { revision: tree.revision, gap_check: progress.gapCheck });

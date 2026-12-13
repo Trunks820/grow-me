@@ -288,6 +288,8 @@ async function main() {
     } else {
       const handoff = validateHandoff(existing ? file : temp, tree, status.job_id);
       const { manifest } = handoff;
+      if (online) current = await checkCurrent();
+      if (current?.reviewer_preference) manifest.reviewer_preference = current.reviewer_preference;
       acceptanceWarnings = handoff.warnings;
       writeFileSync(manifestTemp, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
       if (online) current = await checkCurrent();

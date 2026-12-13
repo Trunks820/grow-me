@@ -58,7 +58,9 @@ Use **仍然有效** to keep a confirmed answer, **仍待定** to keep a deferre
 | POST | `/ai/check` | `{expected_revision, expected_instance_id}`; identity-bound AI query receipt in memory, returns current progress |
 | POST | `/submit` | `{round, expected_revision, answers:[{id,answer}]}` for every open question of the current round |
 | POST | `/request-plan` | `{round, expected_revision, answers:[{id,answer}]}` with any locally confirmed, deferred or unclear drafts for the current round |
-| GET | `/gap-check` | Only during an active check. Returns session, revision, topic and submitted questions with verbatim answers, selected labels and replacement links. |
+| GET | `/gap-check` | After the reviewer selection is ready, returns session, revision, topic and submitted questions with verbatim answers, selected labels and replacement links. |
+| POST | `/reviewer` | Browser actions `host`, `refresh`, `choose` require the current `ticket` and `expected_revision`. A choice includes `tool`, `model` and `remember`. |
+| POST | `/ai/reviewer` | Host CLI only. Also checks `expected_instance_id` and `ticket` before applying `catalog`, `ready`, `begin` or `reviewed`. |
 | POST | `/gap-check` | `{action, expected_revision}` with `enable`, `start`, `ask`, `clear`, `unavailable` or `skip`. Only `ask` takes the next `round` and 1–3 `nodes` as for `/round`. |
 | POST | `/round` | `{round, expected_revision, nodes:[...]}` with the requested `round`, `status: "pending"` and explicit `answer: null` on every new node. If given, `rephrases` names an existing earlier question (also listed in `depends_on`) with `answer.unclear: true` or a non-deferred choice question with nonblank `answer.text`. |
 | POST | `/decision` | `{id, expected_revision, answer}`; revise or explicitly reconfirm one node |
@@ -78,6 +80,12 @@ Call `/request-plan` only after the user chooses **先出方案** in the confirm
 Only opted-in active sessions expose `gap_check` on `/progress` and check receipts. `enable` records intent in the existing session runtime log without changing drafts or the tree. With all answers submitted, `start` requires either `enabled` or a current save offer. It advances the revision and withdraws the offer. The page action also wakes a waiting host with one `gap_check` event. While `checking`, submit the result through this endpoint. The service never starts a model.
 
 `ask` publishes one ordinary round and records `asked`. `clear`, `unavailable` and `skip` restore the offer without saving. `skip` while still `enabled` cancels just the opt-in. A changed answer invalidates an in-flight check or a previous clear result (`stale`). A plan request takes precedence. The session runtime log retains check state across restarts without storing a second copy of answers. A withdrawn or lost offer can be reissued using the usual `offer` after checking current state. See [host instructions](gap-check.md).
+
+While checking, the browser sees `reviewer` on `/progress`. Host checks discover tools and validate user choices using the initiating assistant's environment. States advance through `discover → pick → chosen → ready → running → reviewed`. A selection change wakes waiters at the same revision. Each transition replaces the ticket. Only `reviewed` permits `ask` or `clear`. The browser never triggers an inference command directly. Skipping invalidates late results but cannot retract a request already sent.
+
+An opted-in, finished review may add `reviewer_preference` to the online final manifest. This is a request-scoped hint with an opaque request key, tool, host, declared model labels and fingerprint. It carries no executable, account, access token or authorization. Recheck before reuse. The canonical interview and HTML stay independent of this optional metadata.
+
+Maintainers refresh the bundled MIT-licensed modules with `node scripts/sync-reviewer.mjs <trusted-local-grow-loop>` and verify the included SHA-256 list. The original source is [grow-loop](https://github.com/Trunks820/grow-loop). Never run the refresh command during an interview.
 
 ## Short queries, recovery and evidence
 

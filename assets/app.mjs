@@ -79,6 +79,7 @@ let state,
   documentState = { phase: 'idle' },
   planRequested = false,
   gapCheck = null,
+  reviewer = null,
   busy = false,
   waitingSince = null,
   documentSince = null,
@@ -869,11 +870,113 @@ function openPlanConfirmation(event) {
 function gapAction(action) {
   return act(() => post('/gap-check', { action, expected_revision: state.revision }));
 }
+const toolNames = {
+  claude: 'Claude Code', codex: 'Codex', dsh: 'DeepSeek Harness', agy: 'Antigravity', grok: 'Grok'
+};
+const picker = el('dialog');
+picker.id = 'review-picker';
+picker.setAttribute('aria-labelledby', 'review-heading');
+document.body.append(picker);
+function reviewAction(action, detail = {}) {
+  return act(() => post('/reviewer', {
+    action, ticket: reviewer.ticket, expected_revision: state.revision, ...detail
+  }));
+}
+function showPicker() {
+  if (picker.open || dialog.open || reviewer?.stage !== 'pick' || stopped) return;
+  const { host, options, invalidated } = reviewer;
+  const title = el('h2', host ? '请谁来查漏？' : '当前对话用的是哪个助手？');
+  title.id = 'review-heading';
+  picker.replaceChildren(title);
+  if (!host) {
+    picker.append(el('p', '无法自动识别。确认后会排除当前助手，再查找本机的其他 AI。'));
+    for (const [tool, name] of Object.entries(toolNames))
+      picker.append(button(name, () => reviewAction('host', { host: tool })));
+  } else {
+    picker.append(el('p', '已排除当前助手 ' + toolNames[host] + '。只查一次，最多补问三题。'));
+    if (invalidated) picker.append(el('p', '原选择已失效，请重新选择。', 'review-warning'));
+    const canChoose = options.some(o => o.ready);
+    const form = el('form'), submit = el('button', '确认并查漏', 'primary');
+    const hint = el('small', '', 'review-warning');
+    const suggestions = el('datalist');
+    suggestions.id = 'review-models';
+    const model = el('input'), remember = el('input');
+    model.type = 'text';
+    model.autocomplete = 'off';
+    model.maxLength = 96;
+    model.required = true;
+    model.disabled = true;
+    remember.type = 'checkbox';
+    remember.checked = true;
+    let selected;
+    const update = () => {
+      const same = model.value.trim().toLowerCase() === reviewer.hostModel?.toLowerCase();
+      hint.textContent = same ? '与当前助手模型相同，请改选。' : '';
+      submit.disabled = !selected || same || !/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(model.value.trim());
+    };
+    for (const option of [...options].sort((a, b) => Number(b.ready) - Number(a.ready))) {
+      const label = el('label', undefined, 'review-option');
+      const radio = el('input');
+      radio.type = 'radio';
+      radio.name = 'reviewer';
+      radio.value = option.tool;
+      radio.disabled = !option.ready;
+      radio.addEventListener('change', () => {
+        selected = option.tool;
+        model.disabled = false;
+        model.value = '';
+        model.placeholder = selected === 'claude' ? '例如 sonnet' : '填写可用的 Codex 模型名';
+        suggestions.replaceChildren();
+        if (selected === 'claude') {
+          for (const name of ['sonnet', 'opus', 'haiku']) suggestions.append(new Option(name, name));
+        }
+        update();
+        model.focus();
+      });
+      label.append(radio, el('span', toolNames[option.tool]), el('small',
+        option.ready ? '已登录 · 支持只读' : option.readOnly ? '登录未确认' : '只读适配未就绪'));
+      form.append(label);
+    }
+    picker.append(form);
+    if (canChoose) {
+      const field = el('label', '审查模型', 'review-model');
+      model.placeholder = '请先选择审查者';
+      model.addEventListener('input', update);
+      model.setAttribute('list', suggestions.id);
+      field.append(model, suggestions);
+      const reuse = el('label', undefined, 'review-reuse');
+      reuse.append(remember, '本次需求后续审查沿用此选择');
+      form.append(field, hint, reuse,
+        el('p', '会把脱敏后的需求与已提交回答交给所选 AI，只读审查可能消耗额度。'), submit);
+      update();
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!submit.disabled) reviewAction('choose', {
+          tool: selected, model: model.value.trim(), remember: remember.checked
+        });
+      });
+    } else picker.append(el('p', '没有可用的只读审查者。可以检查安装和登录状态后重新检测，或跳过。'));
+    picker.append(button('重新检测', () => reviewAction('refresh')));
+  }
+  picker.append(button('跳过查漏，回到保存', () => gapAction('skip')));
+  picker.showModal();
+}
 function renderWaiting() {
   card.append(el('p', `第 ${state.current_round} 轮 · 已提交`, 'k'));
   if (gapCheck === 'checking') {
-    waitingHeader('正在查漏…', '最多补问一轮，三题以内');
+    if (reviewer?.stage === 'pick') {
+      card.append(button('选择查漏助手', showPicker, true),
+        button('跳过查漏，回到保存', () => gapAction('skip')));
+      return;
+    }
+    const heading = {
+      discover: '等待当前助手检测本机 AI…', chosen: '正在核对选择…',
+      ready: '等待当前助手提交脱敏材料…', running: '正在独立查漏…', reviewed: '正在核实查漏意见…'
+    }[reviewer?.stage];
+    waitingHeader(heading || '正在查漏…', reviewer?.tool ? toolNames[reviewer.tool] : '最多补问一轮');
     const back = el('div');
+    if (['chosen', 'ready'].includes(reviewer?.stage))
+      back.append(button('改选', () => reviewAction('refresh')), '　');
     back.append(button('跳过查漏，回到保存', () => gapAction('skip')));
     if (!isSleeping()) card.append(' · ');
     card.append(elapsedLine(waitingSince), back);
@@ -1863,6 +1966,7 @@ window.addEventListener('beforeunload', event => {
   }
 });
 document.addEventListener('keydown', event => {
+  if (picker.open) return;
   if (!state || busy || stopped || event.defaultPrevented || event.isComposing) return;
   if (event.key === 'Escape') {
     // A held key must not skip Mochi's reply and then cancel the countdown it started.
@@ -2026,6 +2130,7 @@ async function refresh(force = false) {
     advice = adviceResponse ? await adviceResponse.json() : null;
   if (stopped) return;
   if (state && next.session_id !== state.session_id) {
+    if (picker.open) picker.close();
     stopped = true;
     closeEventStream();
     cancelAdvance();
@@ -2057,6 +2162,7 @@ async function refresh(force = false) {
   const changed = !state || next.revision !== state.revision,
     planChanged = planRequested !== Boolean(progress.plan_requested),
     gapChanged = gapCheck !== (progress.gap_check ?? null),
+    reviewerChanged = reviewer?.ticket !== progress.reviewer?.ticket,
     docChanged = docResponse
       ? JSON.stringify({ ...doc, server_now: 0 }) !==
         JSON.stringify({ ...documentState, server_now: 0 })
@@ -2102,6 +2208,8 @@ async function refresh(force = false) {
   }
   planRequested = Boolean(progress.plan_requested);
   gapCheck = progress.gap_check ?? null;
+  reviewer = progress.reviewer ?? null;
+  if (reviewerChanged && picker.open) picker.close();
   if (advice) {
     guidance = advice.recommendations;
     lastGuidanceRevision = advice.revision;
@@ -2145,12 +2253,14 @@ async function refresh(force = false) {
     changed ||
     planChanged ||
     (gapChanged && isWaiting()) ||
+    reviewerChanged ||
     docChanged ||
     assistantDisplay !== assistantStatus() ||
     force ||
     renderFailed
   )
     render();
+  if (reviewerChanged && reviewer?.stage === 'pick') showPicker();
   const note = document.querySelector('#heartbeat-work');
   if (note) {
     note.textContent = heartbeatNote();

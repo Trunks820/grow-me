@@ -47,6 +47,7 @@ export async function checkOnce({
   afterRevision,
   afterSequence,
   afterInstance,
+  hostModel,
   timeoutMs = REQUEST_TIMEOUT_MS,
   ownerPid,
   instanceId,
@@ -117,6 +118,13 @@ export async function checkOnce({
     instances.at(-1) !== recovery.instance_id
   )
     throw new CheckError('changed', '查询期间状态已变，请重新短查询。');
+  let reviewer = activity.reviewer;
+  if (reviewer && ['discover', 'chosen'].includes(reviewer.stage)) {
+    const { prepareReviewer } = await import('./reviewer.mjs');
+    reviewer = await prepareReviewer({
+      url, session_id: sessionId, revision: state.revision, instance_id: recovery.instance_id, hostModel
+    }, reviewer);
+  }
   const next = {
     session_id: sessionId,
     revision: state.revision,
@@ -138,6 +146,8 @@ export async function checkOnce({
         ? 'legacy_read_only'
         : state.status === 'complete'
           ? 'document'
+          : reviewer?.stage === 'pick'
+            ? 'waiting_for_user'
           : activity.stage === 'waiting_for_save'
             ? 'waiting_for_save'
             : activity.stage === 'thinking'
@@ -156,6 +166,10 @@ export async function checkOnce({
     sequence: activity.sequence,
     plan_requested: activity.plan_requested,
     ...(activity.gap_check ? { gap_check: activity.gap_check } : {}),
+    ...(reviewer ? { reviewer: {
+      stage: reviewer.stage, host: reviewer.host, tool: reviewer.tool, model: reviewer.model,
+      cross_model_verified: false
+    } } : {}),
     instance_changed: Boolean(
       (afterInstance ?? cursor?.instance) &&
         (afterInstance ?? cursor?.instance) !== recovery.instance_id
@@ -196,7 +210,8 @@ export async function waitForUser({ timeoutMs = REQUEST_TIMEOUT_MS, ...options }
         receipt = await checkOnce({ ...options, url, timeoutMs, instanceId, waiting: true });
         instanceId ??= receipt.instance_id;
         instanceChanged ||= receipt.instance_changed;
-        if (receipt.changed) return { ...receipt, instance_changed: instanceChanged };
+        if (receipt.changed || receipt.reviewer?.stage === 'ready')
+          return { ...receipt, instance_changed: instanceChanged };
       }
       const { data } = await requestJson(url, '/ai/wait', {
         ...jsonPost({
@@ -262,6 +277,7 @@ if (isMain(import.meta.url)) {
       const options = {
         url: arg('--url'),
         sessionId: arg('--session'),
+          hostModel: arg('--host-model'),
         afterRevision: number('--after-revision'),
         afterSequence: number('--after-sequence'),
         afterInstance: arg('--after-instance'),
