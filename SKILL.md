@@ -25,7 +25,7 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
 ## 默认做法
 
 1. 先摸一遍项目现状，读 [数据与 HTTP 合约](references/contract.md)（其中「Document handoff」和「Legacy compatibility」到用时再读），按真实需求创建首轮（通常 3–5 题）；新题标 `chapter_id`（所属根节点 ID）。新访谈生成一次 UUID，恢复时保留。运行数据和输出放用户工作目录。
-2. 读 [启动、短查询与恢复](references/runtime.md)，按 [Windows 命令](references/commands-windows.md) 或 [macOS/Linux 命令](references/commands-posix.md) 启动服务并保留回执与原文件路径。启动命令结束后立即短查，成功才把 URL 给用户。
+2. 读 [启动、短查询与恢复](references/runtime.md)，按 [Windows 命令](references/commands-windows.md) 或 [macOS/Linux 命令](references/commands-posix.md) 启动服务并保留回执与原文件路径。启动命令结束后立即短查，成功才把 URL 给用户。只有用户明确要求本次访谈「开启查漏」「双校验」时，按[保存前查漏](references/gap-check.md)登记，收尾才检查。默认关闭，不主动询问。
 3. 发布一轮或 offer 后等用户。预计是最后一轮时，先趁用户作答做第 4 步的集中查代码，再等：
    - **A. 后台命令结束能唤回 AI**（如 Claude Code）：用宿主后台启动 `check.mjs --wait`，然后结束本条回复；按事件回执继续。
    - **B. 做不到**：本条回复内每约 10 秒运行一次 `check.mjs`，直到收到用户事件。
@@ -33,6 +33,7 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
 4. 中间出题只用 `/context`、必要时 `/state`，疑问记入「待核对」。预计最后一轮时，经 [计时入口](references/runtime.md#集中查代码) 集中查代码（`work.mjs` 自带心跳），先读仓库根目录的 `VERIFY.md`，没有就读 `AGENTS.md` 或 README 里的启动和测试命令，写验收时照抄；都没有就在「还没定的」记一条「缺怎么跑起来的说明」（[说明书模板](references/verify-template.md)）。无新问题时，先读合约的「Document handoff」、[内置写作指引](references/writer-guide.md)、[分章交付](references/progressive-writer.md)、`assets/writer-shell.html` 和已安装的 project-requirement-writer，再 offer。
    - 预计最后一轮时加一道 id 为 `core-ideas` 的文字题「核心想法」：题面列从已答题里归纳的 3–5 条「最要紧的是什么、为什么」并注明出处，可改可回「行」；定稿以回答为准，没答到就出方案时标「AI 归纳，你还没看过」（[写法](references/writer-guide.md#核心想法)）。
    - 收到 `request_plan` 或查到 `plan_requested: true` 时，丢弃未发布题目，按当前答案准备 offer 并等待用户保存。
+   - 其余情况仅当短查回执出现 `gap_check: "enabled"` 且正准备 offer，或出现 `gap_check: "checking"`（含用户点击「AI 查漏一次」）时，先按[保存前查漏](references/gap-check.md)处理。只做一次独立检查，最多集中补问一轮。恢复也看此字段。查漏不代替用户保存。
 5. 保存后用 `check.mjs` 回执的 `document.job_id` 执行 claim，不再新开代码调查。用 `render-chapter.mjs` 渲染冻结答案原话，AI 只写说明。**每写完一章，立刻运行 `compose-document.mjs --preview --url <local-url>` 发布成功，再写下一章。** 写法、编号、关联和定稿校验按写作指引与分章交付。交接只取方案与冻结访谈，不查代码、不估改动规模。
 6. 恢复后先运行 `check.mjs`，核对身份、实例和 revision；curl GET 不算轮询。服务不在时按 [恢复规则](references/runtime.md#恢复原会话) 从原文件重启后立即短查。
 

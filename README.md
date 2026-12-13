@@ -42,6 +42,14 @@ git clone https://github.com/Trunks820/grow-me.git "$env:USERPROFILE/.claude/ski
 
 macOS / Linux 把路径换成 `$HOME/.agents/skills/grow-me` 或 `$HOME/.claude/skills/grow-me`。已经装在 `.agents/skills/grow-me` 的，也可以从 `.claude/skills/grow-me` 建目录链接，两边共用一份。新技能没出现时，重开一次会话。
 
+### 保存前查漏（可选）
+
+照常使用即可直接保存。想多核对一次，可以开场说「用 grow-me 梳理这个需求，保存前开启查漏」，也可以等保存按钮出现后点「AI 查漏一次」。每次访谈单独选择。
+
+收尾时，当前助手请一个独立的 AI 上下文核对目标和已提交的回答。比如问了「名额保留多久，超时怎么处理」，只答了「两小时」，就只补问超时后的处理。需要你决定的问题合并为一轮，最多三题。查完仍由你点击保存。选「先出方案」会跳过查漏。
+
+独立查漏需要你的 AI 助手支持并获准委派。网页不调用模型，不需要额外安装审查工具。查漏不可用时会说明，等待时也可以跳过。详见[查漏规则](references/gap-check.md)。
+
 ### AI 停了怎么办
 
 本机服务不带模型、不需要 API Key：**AI 对话负责出题和写方案，网页负责答题和展示。** 你的答案只交给你正在用的 AI 助手。

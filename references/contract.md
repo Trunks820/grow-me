@@ -58,6 +58,8 @@ Use **仍然有效** to keep a confirmed answer, **仍待定** to keep a deferre
 | POST | `/ai/check` | `{expected_revision, expected_instance_id}`; identity-bound AI query receipt in memory, returns current progress |
 | POST | `/submit` | `{round, expected_revision, answers:[{id,answer}]}` for every open question of the current round |
 | POST | `/request-plan` | `{round, expected_revision, answers:[{id,answer}]}` with any locally confirmed, deferred or unclear drafts for the current round |
+| GET | `/gap-check` | Only during an active check. Returns session, revision, topic and submitted questions with verbatim answers, selected labels and replacement links. |
+| POST | `/gap-check` | `{action, expected_revision}` with `enable`, `start`, `ask`, `clear`, `unavailable` or `skip`. Only `ask` takes the next `round` and 1–3 `nodes` as for `/round`. |
 | POST | `/round` | `{round, expected_revision, nodes:[...]}` with the requested `round`, `status: "pending"` and explicit `answer: null` on every new node. If given, `rephrases` names an existing earlier question (also listed in `depends_on`) with `answer.unclear: true` or a non-deferred choice question with nonblank `answer.text`. |
 | POST | `/decision` | `{id, expected_revision, answer}`; revise or explicitly reconfirm one node |
 | POST | `/reopen` | `{id, expected_revision}`; mark this node and all descendants `needs_review`, retaining answers |
@@ -70,6 +72,12 @@ Normal wait timeout returns HTTP 200 and `{status:"pending", round, revision, re
 Any unresolved `needs_review`, including an old node outside the requested round, holds `/wait` pending and blocks `/round`. After receiving an answer batch, reread `/context` and check `/state` for `answer.deferred` and `answer.unclear`, including earlier rounds. `selected_options` on either lists tentative selections. Rephrase unanswered unclear decisions in the next round. Continue past deferred questions.
 
 Call `/request-plan` only after the user chooses **先出方案** in the confirmation bubble. Resolve yellow leaves first. The service submits supplied drafts, defers omitted questions, advances the revision even for an empty round submission, and records one `request_plan` user event. The active session then rejects new rounds. Both check modes return the event and report `plan_requested` independently of the event cursor. Prepare the save offer and wait for the user to save.
+
+### Optional pre-save gap check
+
+Only opted-in active sessions expose `gap_check` on `/progress` and check receipts. `enable` records intent in the existing session runtime log without changing drafts or the tree. With all answers submitted, `start` requires either `enabled` or a current save offer. It advances the revision and withdraws the offer. The page action also wakes a waiting host with one `gap_check` event. While `checking`, submit the result through this endpoint. The service never starts a model.
+
+`ask` publishes one ordinary round and records `asked`. `clear`, `unavailable` and `skip` restore the offer without saving. `skip` while still `enabled` cancels just the opt-in. A changed answer invalidates an in-flight check or a previous clear result (`stale`). A plan request takes precedence. The session runtime log retains check state across restarts without storing a second copy of answers. A withdrawn or lost offer can be reissued using the usual `offer` after checking current state. See [host instructions](gap-check.md).
 
 ## Short queries, recovery and evidence
 

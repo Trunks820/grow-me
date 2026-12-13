@@ -27,7 +27,7 @@ import {
 import { DocumentBridge } from './document.mjs';
 import { InterviewProgress, HEARTBEAT_INTERVAL_MS } from './progress.mjs';
 import { assistantConnection, assistantSilenceSeconds } from '../assets/presentation.mjs';
-import { interviewContext } from './context.mjs';
+import { gapCheckContext, interviewContext } from './context.mjs';
 import { recommendationView } from './recommendations.mjs';
 import { RuntimeLog } from './runtime-log.mjs';
 
@@ -176,6 +176,49 @@ async function serve(arg, output) {
       const result = roundResult(tree, waiter.round);
       if (result) waiter.done(result);
     }
+  }
+  function gapCheck(data) {
+    const status = progress.gapCheck;
+    if (data.expected_revision !== tree.revision || tree.status !== 'active' || progress.planRequested)
+      throw new InputError('访谈已变化或已要求先出方案，请丢弃查漏结果。', 409);
+    if (data.action === 'enable') {
+      if (status || documents.phase === 'offered')
+        throw new InputError('已设置查漏或已到保存页，请先核对进度。', 409);
+      // Enabling must not change the revision that browser-local drafts belong to.
+      runtimeLog.recordGapCheck('enabled', tree.revision);
+      broadcastChange('gap_check');
+      return;
+    }
+    if (data.action === 'skip' && status === 'enabled') {
+      runtimeLog.recordGapCheck('skipped', tree.revision);
+      broadcastChange('gap_check');
+      return;
+    }
+    if (tree.nodes.some(n => n.status !== 'answered'))
+      throw new InputError('请先提交并复核全部问题。', 409);
+    if (data.action === 'start') {
+      if (status !== 'enabled' && (status || documents.phase !== 'offered'))
+        throw new InputError('仅在收尾时查漏一次。', 409);
+      // Withdraw an outstanding offer and invalidate old save requests before notifying the host.
+      const fromOffer = documents.phase === 'offered';
+      save({ ...tree, revision: tree.revision + 1 }, fromOffer ? 'gap_check' : null);
+      if (!fromOffer) runtimeLog.recordGapCheck('checking', tree.revision);
+      progress.renewWorkLease();
+      return;
+    }
+    if (status !== 'checking') throw new InputError('当前没有进行中的查漏。', 409);
+    if (data.action === 'ask') {
+      if (!Array.isArray(data.nodes) || data.nodes.length < 1 || data.nodes.length > 3)
+        throw new InputError('查漏只补问一轮，每轮 1–3 题。');
+      save(publishRound(tree, data));
+      runtimeLog.recordGapCheck('asked', tree.revision);
+    } else {
+      if (!['clear', 'unavailable', 'skip'].includes(data.action))
+        throw new InputError('未知查漏操作。');
+      runtimeLog.recordGapCheck(data.action === 'skip' ? 'skipped' : data.action, tree.revision);
+      documents.control({ action: 'offer', expected_revision: tree.revision });
+    }
+    progress.renewWorkLease();
   }
   function requestPlan(data) {
     if (tree.status !== 'active' || progress.planRequested)
@@ -476,6 +519,11 @@ async function serve(arg, output) {
       }
       if (req.method === 'GET' && url.pathname === '/context')
         return json(res, 200, interviewContext(tree));
+      if (req.method === 'GET' && url.pathname === '/gap-check') {
+        if (tree.status !== 'active' || progress.gapCheck !== 'checking')
+          throw new InputError('当前没有进行中的查漏。', 409);
+        return json(res, 200, gapCheckContext(tree));
+      }
       if (req.method === 'GET' && url.pathname === '/wait') {
         const round = Number(url.searchParams.get('round'));
         if (!Number.isInteger(round) || round < 1)
@@ -650,7 +698,15 @@ async function serve(arg, output) {
         }
         if (!(url.pathname === '/document/control' && data.action === 'close'))
           assertWritable(tree);
+        if (url.pathname === '/gap-check') {
+          gapCheck(data);
+          return json(res, 200, { revision: tree.revision, gap_check: progress.gapCheck });
+        }
+        if (progress.gapCheck === 'checking' && ['/round', '/finish'].includes(url.pathname))
+          throw new InputError('请通过 /gap-check 提交本次结果或跳过查漏。', 409);
         if (url.pathname === '/document/control') {
+          if (data.action === 'offer' && ['enabled', 'checking'].includes(progress.gapCheck))
+            throw new InputError('请先通过 /gap-check 开始或结束本次查漏。', 409);
           const result = documents.control(data);
           if (['save', 'retry'].includes(data.action)) progress.userEvent(data.action);
           else if (data.action !== 'close') progress.renewWorkLease();

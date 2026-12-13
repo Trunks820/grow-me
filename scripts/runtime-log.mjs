@@ -5,6 +5,7 @@ export class RuntimeLog {
   constructor(file, sessionId, instanceId) {
     Object.assign(this, { file, sessionId, instanceId });
     this.events = [];
+    this.gapCheck = null;
     this.discovered = new Map();
     const content = existsSync(file) ? readFileSync(file, 'utf8') : '';
     if (content && !content.endsWith('\n')) appendFileSync(file, '\n', 'utf8');
@@ -13,6 +14,9 @@ export class RuntimeLog {
         const e = JSON.parse(line);
         if (e.session_id !== sessionId) continue;
         if (e.event === 'user_event' && Number.isSafeInteger(e.sequence)) this.events.push(e);
+        if (e.event === 'gap_check') this.gapCheck = e;
+        if (e.event === 'user_event' && e.kind === 'gap_check')
+          this.gapCheck = { status: 'checking', revision: e.revision };
         if (e.event === 'submission_discovered') this.discovered.set(e.sequence, e.at);
       } catch {
         /* A truncated final log line is not interview state. */
@@ -42,7 +46,11 @@ export class RuntimeLog {
       ready_for_ai: tree.status === 'active' && tree.nodes.every(n => n.status === 'answered')
     });
     this.events.push(e);
+    if (kind === 'gap_check') this.gapCheck = { status: 'checking', revision: e.revision };
     return e;
+  }
+  recordGapCheck(status, revision) {
+    this.gapCheck = this.append('gap_check', { status, revision });
   }
   after(sequence, revision) {
     return this.events.filter(

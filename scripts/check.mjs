@@ -155,6 +155,7 @@ export async function checkOnce({
     })),
     sequence: activity.sequence,
     plan_requested: activity.plan_requested,
+    ...(activity.gap_check ? { gap_check: activity.gap_check } : {}),
     instance_changed: Boolean(
       (afterInstance ?? cursor?.instance) &&
         (afterInstance ?? cursor?.instance) !== recovery.instance_id

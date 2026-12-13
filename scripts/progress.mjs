@@ -143,6 +143,14 @@ export class InterviewProgress {
     if (kind === 'request_plan') this.planRequested = true;
     this.onUserEvent();
   }
+  get gapCheck() {
+    const check = this.log?.gapCheck;
+    if (!check) return null;
+    if (this.planRequested && ['enabled', 'checking'].includes(check.status)) return 'skipped';
+    if (['checking', 'clear'].includes(check.status) && this.getTree().revision !== check.revision)
+      return 'stale';
+    return check.status;
+  }
   status() {
     this.sweep();
     const tree = this.getTree(),
@@ -162,6 +170,7 @@ export class InterviewProgress {
       revision: tree.revision,
       sequence: this.log?.sequence ?? this.sequence,
       plan_requested: tree.status === 'active' && this.planRequested,
+      ...(tree.status === 'active' && this.log?.gapCheck ? { gap_check: this.gapCheck } : {}),
       stage: offered
         ? 'waiting_for_save'
         : waiting
@@ -215,7 +224,7 @@ export class InterviewProgress {
         at: Date.now(),
         cause
       };
-    if (submission || cause === 'reopen') this.userEvent(cause);
+    if (submission || cause === 'reopen' || cause === 'gap_check') this.userEvent(cause);
     this.status();
   }
 }

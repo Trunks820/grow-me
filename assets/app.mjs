@@ -78,6 +78,7 @@ let state,
   draftsSaved = false,
   documentState = { phase: 'idle' },
   planRequested = false,
+  gapCheck = null,
   busy = false,
   waitingSince = null,
   documentSince = null,
@@ -865,8 +866,19 @@ function openPlanConfirmation(event) {
     .replaceChildren(...planConfirmation(pending.length - answers.length, confirm, closeNote));
   showNote();
 }
+function gapAction(action) {
+  return act(() => post('/gap-check', { action, expected_revision: state.revision }));
+}
 function renderWaiting() {
   card.append(el('p', `第 ${state.current_round} 轮 · 已提交`, 'k'));
+  if (gapCheck === 'checking') {
+    waitingHeader('正在查漏…', '最多补问一轮，三题以内');
+    const back = el('div');
+    back.append(button('跳过查漏，回到保存', () => gapAction('skip')));
+    if (!isSleeping()) card.append(' · ');
+    card.append(elapsedLine(waitingSince), back);
+    return;
+  }
   waitingHeader(planRequested ? '正在准备保存…' : '正在想下一轮的问题…', '生长中');
   card.append(elapsedLine(waitingSince), el('p', '可以点树上的题目回看或修改。', 'w'));
   if (assistantDisplay === 'connected') {
@@ -880,12 +892,24 @@ function renderWaiting() {
     card.append(late);
   }
   if (saveOffered()) {
+    const outcome = {
+      clear: '查漏结束，没有需要补问的决定',
+      asked: '本次补问已结束',
+      unavailable: '独立查漏未完成，仍可保存',
+      skipped: '已跳过查漏',
+      stale: '回答有变动，原查漏结果已失效'
+    }[gapCheck];
     card.replaceChildren(
-      el('p', '访谈可保存', 'k'),
+      el('p', outcome || '访谈可保存', 'k'),
       el('h2', '这一棵树，可以结果了。', 'q'),
       el('p', '保存后这次访谈只读，接下来生成方案、开发清单与验收标准。', 'w'),
       button('保存并生成任务文档', () => docAction('save'), true)
     );
+    if (!planRequested && !gapCheck) {
+      const check = button('AI 查漏一次', () => gapAction('start'));
+      check.title = '请另一位 AI 检查已提交的回答，最多补问一轮';
+      card.append(check);
+    }
   }
 }
 function elapsedLine(since) {
@@ -1108,7 +1132,7 @@ function render() {
         work.hidden = !work.textContent;
         header.append(work);
       } else renderWaiting();
-      if (!planRequested && !review.length && !saveOffered()) {
+      if (!planRequested && gapCheck !== 'checking' && !review.length && !saveOffered()) {
         const plan = button('够了，先出方案', openPlanConfirmation);
         plan.id = 'request-plan';
         card.append(plan);
@@ -2032,6 +2056,7 @@ async function refresh(force = false) {
   appliedRefresh = sequence;
   const changed = !state || next.revision !== state.revision,
     planChanged = planRequested !== Boolean(progress.plan_requested),
+    gapChanged = gapCheck !== (progress.gap_check ?? null),
     docChanged = docResponse
       ? JSON.stringify({ ...doc, server_now: 0 }) !==
         JSON.stringify({ ...documentState, server_now: 0 })
@@ -2076,6 +2101,7 @@ async function refresh(force = false) {
     lastDocSequence = doc.sequence ?? null;
   }
   planRequested = Boolean(progress.plan_requested);
+  gapCheck = progress.gap_check ?? null;
   if (advice) {
     guidance = advice.recommendations;
     lastGuidanceRevision = advice.revision;
@@ -2088,7 +2114,7 @@ async function refresh(force = false) {
   aiActivity = progress.ai ?? null;
   scheduleEventStream();
   if (isWaiting()) {
-    if (waitingSince === null || planChanged)
+    if (waitingSince === null || planChanged || gapChanged)
       waitingSince =
         performance.now() -
         (progress?.session_id === state.session_id &&
@@ -2118,6 +2144,7 @@ async function refresh(force = false) {
   if (
     changed ||
     planChanged ||
+    (gapChanged && isWaiting()) ||
     docChanged ||
     assistantDisplay !== assistantStatus() ||
     force ||

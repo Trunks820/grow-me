@@ -3,17 +3,41 @@ import { replacedQuestionIds, supersededBy } from '../assets/answers.mjs';
 import { answerText, chapterIdsByNode } from '../assets/topics.mjs';
 import { recommendationView } from './recommendations.mjs';
 
-// A bounded projection, never a second decision record. Explicitly flag abridged answers.
-export function interviewContext(tree) {
-  const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
-  const chapterByNode = chapterIdsByNode(tree);
+function rephraseIndex(tree) {
   const replaced = replacedQuestionIds(tree.nodes);
   const superseded = supersededBy(tree.nodes);
-  const rephraseMeta = n => ({
+  return n => ({
     ...(n.rephrases ? { rephrases: n.rephrases } : {}),
     ...(replaced.has(n.id) ? { replaced: true } : {}),
     ...(superseded.has(n.id) ? { superseded_by: superseded.get(n.id).map(t => t.id) } : {})
   });
+}
+
+// Full submitted evidence, without the interviewer's recommendations, replies or summaries.
+export function gapCheckContext(tree) {
+  const rephraseMeta = rephraseIndex(tree);
+  return {
+    session_id: tree.session_id,
+    revision: tree.revision,
+    topic: tree.topic,
+    questions: tree.nodes.map(n => ({
+      id: n.id,
+      question: n.question,
+      depends_on: n.depends_on,
+      ...rephraseMeta(n),
+      answer: n.answer,
+      selected_options: n.options
+        .filter(o => n.answer.option_ids.includes(o.id))
+        .map(({ id, label }) => ({ id, label }))
+    }))
+  };
+}
+
+// A bounded projection, never a second decision record. Explicitly flag abridged answers.
+export function interviewContext(tree) {
+  const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
+  const chapterByNode = chapterIdsByNode(tree);
+  const rephraseMeta = rephraseIndex(tree);
   return {
     source: {
       session_id: tree.session_id,
