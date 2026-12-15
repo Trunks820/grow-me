@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changeReviewer, DEFAULT_MODEL } from '../scripts/review-choice.mjs';
-import { invocation, probeLocal } from '../scripts/reviewer.mjs';
+import { changeReviewer } from '../scripts/review-choice.mjs';
+import { invocation } from '../scripts/reviewer.mjs';
+import { DEFAULT_MODEL } from '../vendor/grow-loop/src/adapters/base.mjs';
 
 const pick = (extra = {}) => ({
   stage: 'pick', ticket: 't', host: 'agy', hostModel: 'gemini-3', explicitHost: 'agy',
-  options: [{ tool: 'codex', readOnly: true, ready: true }], ...extra
+  options: [{ tool: 'codex', readOnly: true, ready: true, models: [] }], ...extra
 });
 const browser = (current, data) => changeReviewer(current, { ticket: 't', ...data }, false);
+const host = (current, data) => changeReviewer(current, { ticket: 't', ...data }, true);
 
 test('re-detecting tools keeps the assistant the user confirmed, and rehost asks again', () => {
   assert.equal(browser(pick(), { action: 'refresh' }).explicitHost, 'agy');
@@ -15,6 +17,20 @@ test('re-detecting tools keeps the assistant the user confirmed, and rehost asks
   assert.equal(again.stage, 'discover');
   assert.equal(again.explicitHost, undefined);
   assert.throws(() => browser(pick({ explicitHost: undefined }), { action: 'rehost' }), /选择已变化/);
+  // Cursor can host, so the user can name it; it is never offered as a reviewer.
+  assert.equal(browser(pick({ host: null }), { action: 'host', host: 'cursor' }).explicitHost, 'cursor');
+});
+
+test('the catalog carries each reviewer its model menu, and only valid names', () => {
+  const listed = host({ stage: 'discover', ticket: 't' }, {
+    action: 'catalog', host: 'cursor', options: [
+      { tool: 'codex', readOnly: true, authorized: true, models: ['gpt-6.3-astra', 'two words', 'gpt-6.2-sol'] },
+      { tool: 'claude', readOnly: true, authorized: true, models: null }
+    ]
+  });
+  assert.equal(listed.host, 'cursor');
+  assert.deepEqual(listed.options.map(o => [o.tool, o.models]),
+    [['codex', ['gpt-6.3-astra', 'gpt-6.2-sol']], ['claude', []]]);
 });
 
 test('an empty model keeps the reviewer default and the call then omits --model', () => {
@@ -29,31 +45,4 @@ test('an empty model keeps the reviewer default and the call then omits --model'
     assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
   }
   assert.equal(invocation('codex', DEFAULT_MODEL).at(-1), '-');
-});
-
-test('an unsettled host comes from the closest AI tool above the caller', async t => {
-  const saved = { ...process.env };
-  t.after(() => {
-    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
-    Object.assign(process.env, saved);
-  });
-  for (const key of ['CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'DSH_SESSION_ID',
-    'DSH_SHELL', 'GROK_SESSION_ID']) delete process.env[key];
-  // With nothing on PATH the probe never starts a CLI.
-  process.env.PATH = '';
-  const chain = top => async () => [
-    { pid: process.pid, ppid: 60, name: 'node.exe' },
-    { pid: 60, ppid: 50, name: 'language_server.exe' },
-    { pid: 50, ppid: 1, name: top }
-  ];
-  const host = async (options, table) => (await probeLocal(options, table)).host.tool;
-  assert.equal(await host({}, chain('Antigravity.exe')), 'agy');
-  assert.equal((await probeLocal({}, chain('Antigravity.exe'))).host.source, 'parent_process');
-  assert.equal(await host({}, chain('explorer.exe')), null);
-  assert.equal(await host({}, async () => { throw Error('denied'); }), null);
-  assert.equal(await host({ host: 'codex' }, chain('Antigravity.exe')), 'codex');
-  process.env.CLAUDECODE = '1';
-  assert.equal(await host({}, chain('Antigravity.exe')), 'claude');
-  process.env.CODEX_THREAD_ID = 'inherited';
-  assert.equal(await host({}, chain('Antigravity.exe')), 'agy');
 });

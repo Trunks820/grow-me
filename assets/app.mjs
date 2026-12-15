@@ -871,8 +871,11 @@ function gapAction(action) {
   return act(() => post('/gap-check', { action, expected_revision: state.revision }));
 }
 const toolNames = {
-  claude: 'Claude Code', codex: 'Codex', dsh: 'DeepSeek Harness', agy: 'Antigravity', grok: 'Grok'
+  claude: 'Claude Code', codex: 'Codex', dsh: 'DeepSeek Harness', agy: 'Antigravity', grok: 'Grok',
+  cursor: 'Cursor'
 };
+// Never a model name: the first character of one is a letter or digit.
+const OTHER_MODEL = '*';
 const picker = el('dialog');
 picker.id = 'review-picker';
 picker.setAttribute('aria-labelledby', 'review-heading');
@@ -900,22 +903,29 @@ function showPicker() {
     const canChoose = options.some(o => o.ready);
     const form = el('form'), submit = el('button', '确认并查漏', 'primary');
     const hint = el('small', '', 'review-warning');
-    const suggestions = el('datalist');
-    suggestions.id = 'review-models';
-    const model = el('input'), remember = el('input');
-    model.type = 'text';
-    model.autocomplete = 'off';
-    model.maxLength = 96;
-    model.disabled = true;
+    const remember = el('input');
     remember.type = 'checkbox';
     remember.checked = true;
+    // The default sends no model name; a listed or typed one is passed on as is.
+    const models = el('select'), typed = el('input');
+    models.disabled = true;
+    models.append(new Option('请先选择审查者', ''));
+    typed.type = 'text';
+    typed.autocomplete = 'off';
+    typed.maxLength = 96;
+    typed.placeholder = '填写模型名';
+    const custom = el('label', '模型名', 'review-model');
+    custom.append(typed);
+    custom.hidden = true;
     let selected;
+    const chosenModel = () => models.value === OTHER_MODEL ? typed.value.trim() : models.value;
     const update = () => {
-      const typed = model.value.trim();
-      const same = typed.toLowerCase() === reviewer.hostModel?.toLowerCase();
+      const model = chosenModel();
+      custom.hidden = models.value !== OTHER_MODEL;
+      const same = model !== '' && model.toLowerCase() === reviewer.hostModel?.toLowerCase();
       hint.textContent = same ? '与当前助手模型相同，请改选。' : '';
       submit.disabled = !selected || same ||
-        (typed !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(typed));
+        (models.value === OTHER_MODEL && !/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(model));
     };
     for (const option of [...options].sort((a, b) => Number(b.ready) - Number(a.ready))) {
       const label = el('label', undefined, 'review-option');
@@ -926,15 +936,12 @@ function showPicker() {
       radio.disabled = !option.ready;
       radio.addEventListener('change', () => {
         selected = option.tool;
-        model.disabled = false;
-        model.value = '';
-        model.placeholder = '留空用 ' + toolNames[selected] + ' 的默认模型';
-        suggestions.replaceChildren();
-        if (selected === 'claude') {
-          for (const name of ['sonnet', 'opus', 'haiku']) suggestions.append(new Option(name, name));
-        }
+        models.disabled = false;
+        models.replaceChildren(new Option('默认（' + toolNames[selected] + ' 自己选）', ''),
+          ...(option.models ?? []).map(name => new Option(name, name)),
+          new Option('其他（自己填）', OTHER_MODEL));
+        typed.value = '';
         update();
-        model.focus();
       });
       label.append(radio, el('span', toolNames[option.tool]), el('small',
         option.ready ? '已登录 · 支持只读' : option.readOnly ? '登录未确认' : '只读适配未就绪'));
@@ -942,20 +949,22 @@ function showPicker() {
     }
     picker.append(form);
     if (canChoose) {
-      const field = el('label', '审查模型（可不填）', 'review-model');
-      model.placeholder = '请先选择审查者';
-      model.addEventListener('input', update);
-      model.setAttribute('list', suggestions.id);
-      field.append(model, suggestions);
+      const field = el('label', '审查模型', 'review-model');
+      models.addEventListener('change', () => {
+        update();
+        if (models.value === OTHER_MODEL) typed.focus();
+      });
+      typed.addEventListener('input', update);
+      field.append(models);
       const reuse = el('label', undefined, 'review-reuse');
       reuse.append(remember, '本次需求后续审查沿用此选择');
-      form.append(field, hint, reuse,
+      form.append(field, custom, hint, reuse,
         el('p', '会把脱敏后的需求与已提交回答交给所选 AI，只读审查可能消耗额度。'), submit);
       update();
       form.addEventListener('submit', event => {
         event.preventDefault();
         if (!submit.disabled) reviewAction('choose', {
-          tool: selected, model: model.value.trim(), remember: remember.checked
+          tool: selected, model: chosenModel(), remember: remember.checked
         });
       });
     } else picker.append(el('p', '没有可用的只读审查者。可以检查安装和登录状态后重新检测，或跳过。'));

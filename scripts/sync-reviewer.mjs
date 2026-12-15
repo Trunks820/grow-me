@@ -9,11 +9,13 @@ if (!src || JSON.parse(readFileSync(resolve(src, 'package.json'))).name !== 'gro
   throw Error('node scripts/sync-reviewer.mjs <local grow-loop directory>');
 const root = fileURLToPath(new URL('../vendor/grow-loop/', import.meta.url));
 const entries = [
-  'LICENSE', 'src/probe.mjs', 'src/reviewer.mjs', 'src/state.mjs', 'src/redact.mjs',
+  'LICENSE', 'src/probe.mjs', 'src/host.mjs', 'src/reviewer.mjs', 'src/state.mjs', 'src/redact.mjs',
   'src/schedule.mjs', 'src/gate.mjs',
   ...['base', 'index', 'claude', 'codex', 'custom-cmd', 'self', 'dsh'].map(n => 'src/adapters/' + n + '.mjs')
 ];
-const files = entries.map(relative => [relative, readFileSync(resolve(src, relative))]);
+// Pin the bytes Git stores, so a Windows checkout with CRLF endings yields the same hashes.
+const files = entries.map(relative =>
+  [relative, Buffer.from(readFileSync(resolve(src, relative), 'utf8').replace(/\r\n/g, '\n'))]);
 const hashes = {};
 for (const [relative, bytes] of files) {
   const dest = resolve(root, relative);

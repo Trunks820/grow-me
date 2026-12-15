@@ -1,4 +1,4 @@
-"""Pick a gap-check reviewer through the real page: the confirmed host survives re-detection and the model may stay empty."""
+"""Pick a gap-check reviewer through the real page: the confirmed host survives re-detection and the model defaults or comes from a menu."""
 
 import argparse
 import json
@@ -34,13 +34,13 @@ def wait_for(page, service, stage):
     raise AssertionError(f'reviewer stayed at {current["stage"]}, expected {stage}')
 
 
-def pick_flow(browser, work, viewport):
+def pick_flow(browser, work, viewport, final):
     service = Service(work, seed([node('scope', '先做什么？', answered=True)]))
     page = browser.new_page(viewport=viewport, reduced_motion='reduce')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    readers = [{'tool': 'codex', 'readOnly': True, 'authorized': True},
-               {'tool': 'claude', 'readOnly': True, 'authorized': True}]
+    readers = [{'tool': 'codex', 'readOnly': True, 'authorized': True, 'models': ['gpt-6.3-astra', 'gpt-6.2-sol']},
+               {'tool': 'claude', 'readOnly': True, 'authorized': True, 'models': ['fable', 'opus', 'sonnet', 'haiku']}]
     try:
         for action in ['enable', 'start']:
             status, body = request(service.url, '/gap-check', {
@@ -66,20 +66,34 @@ def pick_flow(browser, work, viewport):
         picker = page.get_by_role('dialog', name='请谁来查漏？')
         expect(picker).to_be_visible()
 
+        model = picker.get_by_role('combobox', name='审查模型')
+        expect(model).to_be_disabled()
+        picker.get_by_role('radio', name='Claude Code').check()
+        expect(model.locator('option')).to_have_text(
+            ['默认（Claude Code 自己选）', 'fable', 'opus', 'sonnet', 'haiku', '其他（自己填）'])
         picker.get_by_role('radio', name='Codex').check()
-        model = picker.get_by_role('combobox', name='审查模型（可不填）')
+        expect(model.locator('option')).to_have_text(
+            ['默认（Codex 自己选）', 'gpt-6.3-astra', 'gpt-6.2-sol', '其他（自己填）'])
+        # The default is picked already; confirming needs no typing.
         expect(model).to_have_value('')
-        expect(model).to_have_attribute('placeholder', '留空用 Codex 的默认模型')
         submit = picker.get_by_role('button', name='确认并查漏', exact=True)
         expect(submit).to_be_enabled()
-        model.fill('two words')
+        typed = picker.get_by_role('textbox', name='模型名')
+        expect(typed).to_be_hidden()
+        model.select_option(label='其他（自己填）')
+        expect(typed).to_be_focused()
         expect(submit).to_be_disabled()
-        model.fill('')
+        typed.fill('two words')
+        expect(submit).to_be_disabled()
+        typed.fill('gpt-7')
+        expect(submit).to_be_enabled()
+        model.select_option(value=final)
+        expect(typed).to_be_hidden()
         no_overflow(page)
         page.screenshot(path=str(work / 'picker.png'))
         submit.click()
         chosen = wait_for(page, service, 'chosen')
-        assert (chosen['tool'], chosen['model'], chosen['host']) == ('codex', 'default', 'agy'), chosen
+        assert (chosen['tool'], chosen['model'], chosen['host']) == ('codex', final or 'default', 'agy'), chosen
         assert not errors, errors
     finally:
         page.close()
@@ -112,11 +126,11 @@ def rehost_flow(browser, work):
 def run(work):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        pick_flow(browser, work / 'desktop', {'width': 1280, 'height': 720})
-        pick_flow(browser, work / 'mobile', {'width': 390, 'height': 844})
+        pick_flow(browser, work / 'desktop', {'width': 1280, 'height': 720}, '')
+        pick_flow(browser, work / 'mobile', {'width': 390, 'height': 844}, 'gpt-6.2-sol')
         rehost_flow(browser, work / 'rehost')
         browser.close()
-    report = json.dumps({'status': 'passed', 'check': 'reviewer host kept on refresh, rehost, default model'})
+    report = json.dumps({'status': 'passed', 'check': 'reviewer host kept on refresh, rehost, model menu with default'})
     (work / 'report.json').write_text(report, encoding='utf-8')
     print(report)
 

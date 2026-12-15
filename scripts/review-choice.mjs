@@ -1,16 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { InputError } from './model.mjs';
 import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
+import { DEFAULT_MODEL } from '../vendor/grow-loop/src/adapters/base.mjs';
 
 const tools = ['codex', 'claude', 'dsh', 'agy', 'grok'];
+// Cursor can host the interview but cannot review.
+const hosts = [...tools, 'cursor'];
 const validModel = label => typeof label === 'string' &&
   /^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(label) && defaultRedactor.redactString(label) === label;
 const check = (ok, message = '选择已变化，请刷新后再试。') => {
   if (!ok) throw new InputError(message, 409);
 };
-
-// An empty model field keeps the reviewer's own default; the call then omits --model.
-export const DEFAULT_MODEL = 'default';
 
 export const requestKey = session => createHash('sha256').update('grow-me/' + session).digest('hex').slice(0, 24);
 
@@ -38,11 +38,12 @@ export function changeReviewer(current, data, fromHost) {
       return { ...next, stage: 'discover' };
     }
     if (data.action === 'host') {
-      check(stage === 'pick' && !host && tools.includes(data.host));
+      check(stage === 'pick' && !host && hosts.includes(data.host));
       return { ...next, stage: 'discover', explicitHost: data.host };
     }
     check(data.action === 'choose' && stage === 'pick' && host && data.tool !== host);
     check(current.options.some(o => o.tool === data.tool && o.ready), '请选择已登录且支持只读审查的工具。');
+    // An empty model keeps the reviewer's own default; the call then omits --model.
     const model = data.model === '' ? DEFAULT_MODEL : data.model;
     check(validModel(model), '模型名只能用字母、数字和 ._:+/-，或留空用默认模型。');
     check(model.toLowerCase() !== current.hostModel?.toLowerCase(), '与当前助手模型相同，请改选。');
@@ -53,13 +54,15 @@ export function changeReviewer(current, data, fromHost) {
   }
   if (data.action === 'catalog') {
     check(['discover', 'chosen', 'ready'].includes(stage));
-    check((data.host === null || tools.includes(data.host)) && Array.isArray(data.options) &&
+    check((data.host === null || hosts.includes(data.host)) && Array.isArray(data.options) &&
       (!data.hostModel || validModel(data.hostModel)));
     const options = tools.filter(tool => tool !== data.host).flatMap(tool => {
       const o = data.options.find(entry => entry?.tool === tool);
       if (!o || !data.host) return [];
       const readOnly = ['claude', 'codex'].includes(tool) && o.readOnly === true;
-      return [{ tool, readOnly, ready: readOnly && o.authorized === true }];
+      // A menu for the picker, never proof that the account can use a model.
+      const models = Array.isArray(o.models) ? o.models.filter(validModel).slice(0, 20) : [];
+      return [{ tool, readOnly, ready: readOnly && o.authorized === true, models }];
     });
     return { ...next, stage: 'pick', host: data.host, hostModel: data.hostModel, options, explicitHost: current.explicitHost,
       invalidated: stage !== 'discover' };

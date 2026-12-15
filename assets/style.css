@@ -1293,10 +1293,11 @@ body.note-open #card:not([data-scene='questions']) {
 #review-picker small { margin-left: auto; color: var(--text-2); font-size: 12px; }
 #review-picker .review-option:has(:disabled) { color: var(--text-3); cursor: default; }
 #review-picker input { accent-color: #4d684c; }
-#review-picker input[type='text'] {
+#review-picker input[type='text'], #review-picker select {
   flex: 1; min-width: 0; padding: 7px; border: 1px solid var(--line);
-  border-radius: 7px; color: var(--ink); background: #fff9;
+  border-radius: 7px; color: var(--ink); background: #fff9; font: inherit;
 }
+#review-picker .review-model[hidden] { display: none; }
 #review-picker .review-reuse { padding: 4px 0; }
 #review-picker .review-warning { color: #934824; }
 
