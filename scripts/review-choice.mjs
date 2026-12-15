@@ -9,6 +9,9 @@ const check = (ok, message = '选择已变化，请刷新后再试。') => {
   if (!ok) throw new InputError(message, 409);
 };
 
+// An empty model field keeps the reviewer's own default; the call then omits --model.
+export const DEFAULT_MODEL = 'default';
+
 export const requestKey = session => createHash('sha256').update('grow-me/' + session).digest('hex').slice(0, 24);
 
 // Only session-bound preferences may travel with the task. Never export a command or a path.
@@ -25,8 +28,13 @@ export function changeReviewer(current, data, fromHost) {
   check(data.ticket === ticket);
   const next = { ticket: randomUUID(), hostModel: current.hostModel };
   if (!fromHost) {
+    // Re-detecting tools keeps the assistant the user confirmed; only rehost asks again.
     if (data.action === 'refresh') {
       check(['pick', 'ready', 'chosen'].includes(stage));
+      return { ...next, stage: 'discover', explicitHost: current.explicitHost };
+    }
+    if (data.action === 'rehost') {
+      check(stage === 'pick' && current.explicitHost);
       return { ...next, stage: 'discover' };
     }
     if (data.action === 'host') {
@@ -35,10 +43,11 @@ export function changeReviewer(current, data, fromHost) {
     }
     check(data.action === 'choose' && stage === 'pick' && host && data.tool !== host);
     check(current.options.some(o => o.tool === data.tool && o.ready), '请选择已登录且支持只读审查的工具。');
-    check(validModel(data.model), '请填写模型名或模型别名。');
-    check(data.model.toLowerCase() !== current.hostModel?.toLowerCase(), '与当前助手模型相同，请改选。');
+    const model = data.model === '' ? DEFAULT_MODEL : data.model;
+    check(validModel(model), '模型名只能用字母、数字和 ._:+/-，或留空用默认模型。');
+    check(model.toLowerCase() !== current.hostModel?.toLowerCase(), '与当前助手模型相同，请改选。');
     return {
-      ...next, stage: 'chosen', host, tool: data.tool, model: data.model,
+      ...next, stage: 'chosen', host, tool: data.tool, model,
       remember: data.remember === true, explicitHost: current.explicitHost
     };
   }

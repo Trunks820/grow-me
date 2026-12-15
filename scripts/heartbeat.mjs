@@ -22,7 +22,7 @@ const AI_TOOL_PROCESSES = new Set([
   'agy'
 ]);
 
-async function readProcessTable() {
+export async function readProcessTable() {
   const options = { encoding: 'utf8', timeout: 5000, windowsHide: true };
   if (process.platform === 'win32') {
     const { stdout } = await run(
@@ -52,7 +52,8 @@ async function readProcessTable() {
   );
 }
 
-export function findAiOwnerPid(processes, pid = process.pid) {
+// The closest known AI tool above pid, with its bare lowercase process name.
+export function findAiAncestor(processes, pid = process.pid) {
   const byPid = new Map(processes.map(row => [row.pid, row]));
   const seen = new Set([pid]);
   let parent = byPid.get(byPid.get(pid)?.ppid);
@@ -62,11 +63,15 @@ export function findAiOwnerPid(processes, pid = process.pid) {
       .at(-1)
       .toLowerCase()
       .replace(/\.exe$/, '');
-    if (AI_TOOL_PROCESSES.has(name)) return parent.pid;
+    if (AI_TOOL_PROCESSES.has(name)) return { pid: parent.pid, name };
     seen.add(parent.pid);
     parent = byPid.get(parent.ppid);
   }
   return null;
+}
+
+export function findAiOwnerPid(processes, pid) {
+  return findAiAncestor(processes, pid)?.pid ?? null;
 }
 
 export async function stopHeartbeat(options, id, reason = 'requested') {

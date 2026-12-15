@@ -894,6 +894,8 @@ function showPicker() {
       picker.append(button(name, () => reviewAction('host', { host: tool })));
   } else {
     picker.append(el('p', '已排除当前助手 ' + toolNames[host] + '。只查一次，最多补问三题。'));
+    if (reviewer.explicitHost)
+      picker.append(button('当前助手不是 ' + toolNames[host] + '？改选', () => reviewAction('rehost')));
     if (invalidated) picker.append(el('p', '原选择已失效，请重新选择。', 'review-warning'));
     const canChoose = options.some(o => o.ready);
     const form = el('form'), submit = el('button', '确认并查漏', 'primary');
@@ -904,15 +906,16 @@ function showPicker() {
     model.type = 'text';
     model.autocomplete = 'off';
     model.maxLength = 96;
-    model.required = true;
     model.disabled = true;
     remember.type = 'checkbox';
     remember.checked = true;
     let selected;
     const update = () => {
-      const same = model.value.trim().toLowerCase() === reviewer.hostModel?.toLowerCase();
+      const typed = model.value.trim();
+      const same = typed.toLowerCase() === reviewer.hostModel?.toLowerCase();
       hint.textContent = same ? '与当前助手模型相同，请改选。' : '';
-      submit.disabled = !selected || same || !/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(model.value.trim());
+      submit.disabled = !selected || same ||
+        (typed !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(typed));
     };
     for (const option of [...options].sort((a, b) => Number(b.ready) - Number(a.ready))) {
       const label = el('label', undefined, 'review-option');
@@ -925,7 +928,7 @@ function showPicker() {
         selected = option.tool;
         model.disabled = false;
         model.value = '';
-        model.placeholder = selected === 'claude' ? '例如 sonnet' : '填写可用的 Codex 模型名';
+        model.placeholder = '留空用 ' + toolNames[selected] + ' 的默认模型';
         suggestions.replaceChildren();
         if (selected === 'claude') {
           for (const name of ['sonnet', 'opus', 'haiku']) suggestions.append(new Option(name, name));
@@ -939,7 +942,7 @@ function showPicker() {
     }
     picker.append(form);
     if (canChoose) {
-      const field = el('label', '审查模型', 'review-model');
+      const field = el('label', '审查模型（可不填）', 'review-model');
       model.placeholder = '请先选择审查者';
       model.addEventListener('input', update);
       model.setAttribute('list', suggestions.id);

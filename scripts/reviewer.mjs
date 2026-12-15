@@ -7,7 +7,20 @@ import { runBoundedCommand } from '../vendor/grow-loop/src/adapters/base.mjs';
 import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
 import { isMain } from './entry.mjs';
 import { CheckError, localUrl } from './runtime-client.mjs';
-import { requestKey } from './review-choice.mjs';
+import { DEFAULT_MODEL, requestKey } from './review-choice.mjs';
+import { findAiAncestor, readProcessTable } from './heartbeat.mjs';
+
+// Antigravity sets no session variable, and a nested tool inherits its parent's. When the
+// environment settles nothing, the closest AI tool above this process is the caller.
+export async function probeLocal(options, loadProcessTable = readProcessTable) {
+  const report = await probeLocalReview(options);
+  if (report.host.tool || options.host) return report;
+  let host;
+  try { host = findAiAncestor(await loadProcessTable())?.name; } catch { return report; }
+  if (!host) return report;
+  const found = await probeLocalReview({ ...options, host });
+  return { ...found, host: { ...found.host, source: 'parent_process' } };
+}
 
 // Probe from the calling assistant, not the detached web server (WMI loses host signals).
 async function update(ctx, choice, action, detail = {}) {
@@ -26,7 +39,7 @@ async function update(ctx, choice, action, detail = {}) {
 
 async function catalog(ctx, choice) {
   const hostModel = ctx.hostModel || choice.hostModel;
-  const report = await probeLocalReview({ host: choice.explicitHost, hostModel });
+  const report = await probeLocal({ host: choice.explicitHost, hostModel });
   return update(ctx, choice, 'catalog', {
     host: report.host.tool, hostModel,
     options: report.tools.filter(t => !t.excluded).map(t => ({
@@ -46,21 +59,22 @@ export async function prepareReviewer(ctx, choice) {
   if (choice.stage === 'discover') return catalog(ctx, choice);
   if (choice.stage !== 'chosen') return choice;
   if (ctx.hostModel && ctx.hostModel !== choice.hostModel) return catalog(ctx, choice);
-  const report = await probeLocalReview(options(choice, ctx.session_id));
+  const report = await probeLocal(options(choice, ctx.session_id));
   if (report.host.tool !== choice.host || report.action !== 'selected' || report.selection.pending.length)
     return catalog(ctx, choice);
   return update(ctx, choice, 'ready', { fingerprint: report.selection.fingerprint });
 }
 
 // Keep the real invocation separate from detection, polling and browser requests.
-function invocation(tool, model) {
+export function invocation(tool, model) {
+  const chosen = model === DEFAULT_MODEL ? [] : ['--model', model];
   if (tool === 'claude') return [
     '-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--permission-mode', 'plan',
-    '--no-session-persistence', '--output-format', 'json', '--model', model
+    '--no-session-persistence', '--output-format', 'json', ...chosen
   ];
   if (tool === 'codex') return [
     'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
-    '--sandbox', 'read-only', '--json', '--model', model, '-'
+    '--sandbox', 'read-only', '--json', ...chosen, '-'
   ];
   throw Error('所选工具没有可用的只读调用方式。');
 }
@@ -80,7 +94,7 @@ function reviewText(tool, stdout) {
 
 async function run(args) {
   const flag = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
-  if (args.includes('--local')) return probeLocalReview({
+  if (args.includes('--local')) return probeLocal({
     host: flag('--host'), hostModel: flag('--host-model'), request: flag('--request'),
     reviewer: flag('--reviewer'), reviewerModel: flag('--reviewer-model'), reuse: flag('--reuse')
   });
@@ -94,7 +108,7 @@ async function run(args) {
     if (typeof pref.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(pref.fingerprint) ||
         !['claude', 'codex'].includes(pref.tool) || !pref.request || !pref.model)
       throw Error('交接选择不完整，请重新选择。');
-    const report = await probeLocalReview({
+    const report = await probeLocal({
       request: pref.request, host: flag('--host'), hostModel: flag('--host-model') || pref.host_model, reviewer: pref.tool,
       reviewerModel: pref.model, reuse: pref.fingerprint
     });
@@ -118,7 +132,7 @@ async function run(args) {
   if (live && (!material || material.length > 60000 || defaultRedactor.redactString(material) !== material))
     throw Error('请通过标准输入提供必要的脱敏材料，最多 60000 字。');
   ctx.hostModel = flag('--host-model') || choice.hostModel;
-  const report = await probeLocalReview({ ...options(choice, ctx.session_id), hostModel: ctx.hostModel });
+  const report = await probeLocal({ ...options(choice, ctx.session_id), hostModel: ctx.hostModel });
   if (report.action !== 'rechecked' || report.host.tool !== choice.host ||
       report.selection?.executor?.kind !== choice.tool) {
     await catalog(ctx, choice);
