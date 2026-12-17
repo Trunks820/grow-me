@@ -85,7 +85,7 @@ While checking, the browser sees `reviewer` on `/progress`. Host checks discover
 
 An opted-in, finished review may add `reviewer_preference` to the online final manifest. This is a request-scoped hint with an opaque request key, tool, host, declared model labels and fingerprint. It carries no executable, account, access token or authorization. Recheck before reuse. The canonical interview and HTML stay independent of this optional metadata.
 
-Maintainers refresh the bundled MIT-licensed modules with `node scripts/sync-reviewer.mjs <trusted-local-grow-loop>` and verify the included SHA-256 list. The original source is [grow-loop](https://github.com/Trunks820/grow-loop). Never run the refresh command during an interview.
+Maintainers edit the shared source in [grow](https://github.com/Trunks820/grow/tree/main/packages/agent-core). Run npm run sync at the grow root to refresh both standalone skills and the SHA-256 list. No sync, dependency download or model call is needed to install this skill.
 
 ## Short queries, recovery and evidence
 

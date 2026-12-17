@@ -1,7 +1,8 @@
 import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { probeLocalReview } from '../vendor/grow-loop/src/probe.mjs';
+import { probeLocalReview } from '../vendor/grow-loop/src/local-probe.mjs';
+import { canCheckGaps } from '../assets/agent-catalog.mjs';
 import { getAdapter } from '../vendor/grow-loop/src/adapters/index.mjs';
 import { modelArgs, runBoundedCommand } from '../vendor/grow-loop/src/adapters/base.mjs';
 import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
@@ -31,7 +32,7 @@ async function catalog(ctx, choice) {
     host: report.host.tool, hostModel,
     options: report.tools.filter(t => !t.excluded).map(t => ({
       tool: t.tool, readOnly: t.adapter_read_only, authorized: t.auth_status === 'verified_by_cli',
-      models: t.models
+      models: t.models, detection: t.detection_only
     }))
   });
 }
@@ -93,7 +94,7 @@ async function run(args) {
     if (!session || requestKey(session) !== pref.request)
       return { action: 'ask_user', reason: 'request_changed' };
     if (typeof pref.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(pref.fingerprint) ||
-        !['claude', 'codex'].includes(pref.tool) || !pref.request || !pref.model)
+        !canCheckGaps(pref.tool) || !pref.request || !pref.model)
       throw Error('交接选择不完整，请重新选择。');
     const report = await probeLocalReview({
       request: pref.request, host: flag('--host'), hostModel: flag('--host-model') || pref.host_model, reviewer: pref.tool,

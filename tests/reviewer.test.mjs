@@ -25,12 +25,18 @@ test('the catalog carries each reviewer its model menu, and only valid names', (
   const listed = host({ stage: 'discover', ticket: 't' }, {
     action: 'catalog', host: 'cursor', options: [
       { tool: 'codex', readOnly: true, authorized: true, models: ['gpt-6.3-astra', 'two words', 'gpt-6.2-sol'] },
-      { tool: 'claude', readOnly: true, authorized: true, models: null }
+      { tool: 'claude', readOnly: true, authorized: true, models: null },
+      { tool: 'zcode', detection: 'desktop', readOnly: true, authorized: true },
+      { tool: 'kimi', detection: 'alias' }
     ]
   });
   assert.equal(listed.host, 'cursor');
   assert.deepEqual(listed.options.map(o => [o.tool, o.models]),
-    [['codex', ['gpt-6.3-astra', 'gpt-6.2-sol']], ['claude', []]]);
+    [['codex', ['gpt-6.3-astra', 'gpt-6.2-sol']], ['claude', []], ['kimi', []], ['zcode', []]]);
+  for (const option of listed.options.filter(o => o.detection)) {
+    assert.equal(option.ready, false);
+    assert.equal(option.readOnly, false);
+  }
 });
 
 test('an empty model keeps the reviewer default and the call then omits --model', () => {

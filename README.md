@@ -1,10 +1,12 @@
 # grow-me · 让需求长成方案
 
+[统一开发仓](https://github.com/Trunks820/grow) · [反馈问题](https://github.com/Trunks820/grow/issues) · 本仓随正式版自动更新。用 Git 安装的用户可以继续在原目录运行 `git pull`。
+
 把逐轮澄清搬到本机网页：小精灵「圆麻薯」停在一颗芽旁边问你一个问题，你答完，芽开成花，它接一句话；一轮答完，它提着篮子把答案送给 AI；追问沿着依赖长出新枝。保存后，每个话题结成一颗果子，点开就是方案里对应的一章。
 
-**v0.3.3 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
+**v0.3.4 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
 
-[下载 v0.3.3 ZIP](https://github.com/Trunks820/grow-me/archive/refs/tags/v0.3.3.zip) · [全部版本](https://github.com/Trunks820/grow-me/releases)
+[下载独立版 ZIP](https://github.com/Trunks820/grow-me/archive/refs/heads/main.zip) · [新版发布记录](https://github.com/Trunks820/grow/releases) · [旧版存档](https://github.com/Trunks820/grow-me/releases)
 
 ![圆麻薯停在芽旁提问：合成示例，非真实用户数据](docs/images/ask-preview.png)
 
@@ -48,7 +50,9 @@ macOS / Linux 把路径换成 `$HOME/.agents/skills/grow-me` 或 `$HOME/.claude/
 
 收尾时，保持原 AI 对话运行。网页会列出本机其他 AI 工具，排除当前助手。选好审查者和模型后点「确认并查漏」，当前助手才会在授权范围内把必要的脱敏材料交给所选工具。调用可能消耗相应模型的额度。比如问了「名额保留多久，超时怎么处理」，只答了「两小时」，就只补问超时后的处理。最多补问一轮、三题，仍由你点击保存。
 
-本包自带 grow-loop 的本机探测模块，不用安装 Loop 或额外审查 Skill。当前支持已登录的 Claude Code 和 Codex 只读审查。其他工具可能显示为未就绪。换工具不一定换模型。没有合适选项时，可以重新检测或跳过。勾选「本次需求后续审查沿用此选择」会在完成查漏后把偏好带入本次交接清单，使用前仍会复核。[查漏与交接规则](references/gap-check.md)
+本包自带 Grow 的本机探测模块，不用安装 Loop 或额外审查 Skill。当前支持已登录的 Claude Code 和 Codex 只读审查。其他工具可能显示为未就绪。换工具不一定换模型。没有合适选项时，可以重新检测或跳过。勾选「本次需求后续审查沿用此选择」会在完成查漏后把偏好带入本次交接清单，使用前仍会复核。[查漏与交接规则](references/gap-check.md)
+
+可识别 PATH 上的 Kimi、ZCode、Gemini CLI 和 OpenCode，也会检查已登记的命令别名。Windows 和 macOS 还会检查 Kimi、ZCode、OpenCode 的部分常见安装目录。自定义安装位置可能无法发现。这些记录仅展示安装线索，不启动应用、不读取聊天记录，也不自动获得审查资格。
 
 ### AI 停了怎么办
 

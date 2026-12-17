@@ -97,7 +97,7 @@ async function serve(arg, output) {
   const css = readFileSync(new URL('../assets/style.css', import.meta.url));
   const treeScript = readFileSync(new URL('../assets/tree.mjs', import.meta.url));
   const modules = new Map(
-    ['app.mjs', 'topics.mjs', 'presentation.mjs', 'answers.mjs'].map(name => [
+    ['app.mjs', 'topics.mjs', 'presentation.mjs', 'answers.mjs', 'agent-catalog.mjs'].map(name => [
       '/' + name,
       readFileSync(new URL('../assets/' + name, import.meta.url))
     ])

@@ -870,10 +870,7 @@ function openPlanConfirmation(event) {
 function gapAction(action) {
   return act(() => post('/gap-check', { action, expected_revision: state.revision }));
 }
-const toolNames = {
-  claude: 'Claude Code', codex: 'Codex', dsh: 'DeepSeek Harness', agy: 'Antigravity', grok: 'Grok',
-  cursor: 'Cursor'
-};
+import { toolNames } from './agent-catalog.mjs';
 // Never a model name: the first character of one is a letter or digit.
 const OTHER_MODEL = '*';
 const picker = el('dialog');
@@ -944,6 +941,8 @@ function showPicker() {
         update();
       });
       label.append(radio, el('span', toolNames[option.tool]), el('small',
+        option.detection === 'desktop' ? '仅发现桌面应用 · 不能查漏' :
+        option.detection ? '仅发现命令 · 不能查漏' :
         option.ready ? '已登录 · 支持只读' : option.readOnly ? '登录未确认' : '只读适配未就绪'));
       form.append(label);
     }

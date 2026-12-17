@@ -3,9 +3,9 @@ import { InputError } from './model.mjs';
 import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
 import { DEFAULT_MODEL } from '../vendor/grow-loop/src/adapters/base.mjs';
 
-const tools = ['codex', 'claude', 'dsh', 'agy', 'grok'];
-// Cursor can host the interview but cannot review.
-const hosts = [...tools, 'cursor'];
+import { agents, canCheckGaps } from '../assets/agent-catalog.mjs';
+const tools = agents.filter(a => a.kind).map(a => a.tool);
+const hosts = agents.map(a => a.tool);
 const validModel = label => typeof label === 'string' &&
   /^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,95}$/.test(label) && defaultRedactor.redactString(label) === label;
 const check = (ok, message = '选择已变化，请刷新后再试。') => {
@@ -59,10 +59,11 @@ export function changeReviewer(current, data, fromHost) {
     const options = tools.filter(tool => tool !== data.host).flatMap(tool => {
       const o = data.options.find(entry => entry?.tool === tool);
       if (!o || !data.host) return [];
-      const readOnly = ['claude', 'codex'].includes(tool) && o.readOnly === true;
+      const detection = ['desktop', 'alias', 'path'].includes(o.detection) ? o.detection : undefined;
+      const readOnly = !detection && canCheckGaps(tool) && o.readOnly === true;
       // A menu for the picker, never proof that the account can use a model.
       const models = Array.isArray(o.models) ? o.models.filter(validModel).slice(0, 20) : [];
-      return [{ tool, readOnly, ready: readOnly && o.authorized === true, models }];
+      return [{ tool, ...(detection && { detection }), readOnly, ready: readOnly && o.authorized === true, models }];
     });
     return { ...next, stage: 'pick', host: data.host, hostModel: data.hostModel, options, explicitHost: current.explicitHost,
       invalidated: stage !== 'discover' };
