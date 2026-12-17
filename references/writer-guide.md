@@ -4,6 +4,9 @@ Use this guide for grow-me's three-view format. If `project-requirement-writer` 
 
 ## Write from confirmed decisions
 
+- 根据冻结答案和保存前已核对的事实，在相关开发项说明规模增长时的性能风险和关键失败路径。把已确认的性能要求、异常时应保留的数据和用户可见结果写成可核验的验收步骤。缺少依据的阈值或处理策略列为建议或待定，不写进验收条件。
+- 涉及存量功能时，在对应开发项的目标中写清本次改变什么、哪些旧行为必须保持。将已确认且容易受影响的旧行为写进关联验收步骤，说明原有角色或历史记录在同样操作后应看到的结果。区分现状与已确认的业务要求，未定取舍放入「还没定的」。
+
 - 正文用大白话，先说结论，再说细节。每章用一句话讲清决定，接着写「你会看到」和「为什么」。章节短标题讲主题。写出人在什么情况下做什么、会看到什么。
 - 正文不写编号、英文状态词、会话号或 revision。正文链接显示名字。需求、开发项和验收的编号放在 `id`、`data-*` 及锚点地址里。脚本生成页末的「记录信息」和「编号对照」。
 - Write the goal in `design.summary`, the actual progress in `design.position`, and the next concrete action in `design.next`. A saved plan can still be waiting for development and acceptance.
