@@ -63,6 +63,9 @@ export function changeReviewer(current, data, fromHost) {
       if (!o || !data.host) return [];
       if (discovered.includes(tool)) {
         // Untrusted local metadata is for display only, even if it claims a login or a model.
+        if (o.acp === true && !o.detection && o.readOnly === true) {
+          return [{ tool, acp: true, readOnly: true, ready: true, models: [] }];
+        }
         if (!discoveryKinds.includes(o.detection)) return [];
         return [{ tool, detection: o.detection, readOnly: false, ready: false, models: [] }];
       }

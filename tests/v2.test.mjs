@@ -1393,3 +1393,55 @@ test('an active v1 history preview can close without finishing or modifying the 
   assert.equal(ai.work_until, null);
   assert.equal((await s.post('/document/control',{action:'close',expected_revision:0})).status,200);await exit;assert.deepEqual(readFileSync(s.file),bytes);
 });
+
+test('registered ACP review is checked, isolated and bound to a human choice',async t=>{
+  const s=await service(t,tree([node('notify',{answer:{option_ids:['a'],text:''},status:'answered'})]));
+  const reviewer=fileURLToPath(new URL('../scripts/reviewer.mjs',import.meta.url));
+  const setup=fileURLToPath(new URL('../scripts/agents.mjs',import.meta.url));
+  const env={...process.env,PATH:'',HOME:s.root,USERPROFILE:s.root,APPDATA:s.root,XDG_CONFIG_HOME:s.root,CODEX_THREAD_ID:'host'};
+  for(const key of ['CLAUDE_CODE_SESSION_ID','DSH_SESSION_ID','GROK_SESSION_ID','DSH_SHELL','CLAUDECODE'])delete env[key];
+  const fixture=join(s.root,'test-agent.cjs'), trace=join(s.root,'calls');
+  writeFileSync(fixture,String.raw`
+    const fs=require('node:fs');
+    const send=msg=>console.log(JSON.stringify({jsonrpc:'2.0',...msg}));
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {id,method,params}=JSON.parse(line);
+      if(method==='initialize')return send({id,result:{protocolVersion:1,agentCapabilities:{}}});
+      if(method==='session/new')return send({id,result:{sessionId:'independent',modes:{
+        currentModeId:'read-only',availableModes:[{id:'read-only'}]}}});
+      if(method==='session/prompt'){
+        if(!params.prompt[0].text.includes('只复核交付范围')||fs.readdirSync('.').length)return process.exit(2);
+        fs.appendFileSync(process.argv[2],'one');
+        send({method:'session/update',params:{sessionId:'independent',update:{
+          sessionUpdate:'agent_message_chunk',content:{type:'text',text:'没有遗漏'}}}});
+        send({id,result:{stopReason:'end_turn'}});
+      }
+    });
+  `);
+  const invoke=async args=>JSON.parse((await run(process.execPath,args,{env})).stdout);
+  await invoke([setup,'add','fixture-acp',process.execPath,'--acp','--review','--',fixture,trace]);
+  for(const action of ['enable','start']){
+    const res=await s.post('/gap-check',{action,expected_revision:(await s.state()).revision});
+    assert.equal(res.status,200);
+  }
+  const check=[checker,'--session','v2-regression','--url',s.url];
+  await invoke(check);
+  const progress=async()=> (await (await fetch(s.url+'/progress')).json()).reviewer;
+  const pick=await progress(), revision=(await s.state()).revision;
+  assert.equal(pick.options.find(o=>o.tool==='fixture-acp').ready,true);
+  assert.equal((await s.post('/reviewer',{action:'choose',ticket:pick.ticket,tool:'fixture-acp',model:'',remember:true,expected_revision:revision})).status,200);
+  await invoke(check);
+  const args=[reviewer,'--url',s.url,'--session','v2-regression','--revision',String(revision),'--reviewer','fixture-acp','--reviewer-model','default'];
+  assert.equal((await invoke([...args,'--dry-run'])).invoked,false);
+  assert.throws(()=>readFileSync(trace),{code:'ENOENT'});
+  const child=spawn(process.execPath,[...args,'--run'],{env,stdio:'pipe'});
+  let text='',err='';
+  child.stdout.on('data',data=>text+=data);
+  child.stderr.on('data',data=>err+=data);
+  child.stdin.end('只复核交付范围');
+  assert.equal((await once(child,'close'))[0],0,err);
+  assert.equal(JSON.parse(text).review,'没有遗漏');
+  assert.equal((await progress()).stage,'reviewed');
+  assert.equal(readFileSync(trace,'utf8'),'one');
+  await assert.rejects(invoke([...args,'--dry-run']));
+});

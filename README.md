@@ -4,7 +4,7 @@
 
 把逐轮澄清搬到本机网页：小精灵「圆麻薯」停在一颗芽旁边问你一个问题，你答完，芽开成花，它接一句话；一轮答完，它提着篮子把答案送给 AI；追问沿着依赖长出新枝。保存后，每个话题结成一颗果子，点开就是方案里对应的一章。
 
-**v0.4.0 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
+**v0.5.0 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
 
 [下载独立版 ZIP](https://github.com/Trunks820/grow-me/archive/refs/heads/main.zip) · [新版发布记录](https://github.com/Trunks820/grow/releases) · [旧版存档](https://github.com/Trunks820/grow-me/releases)
 
@@ -50,13 +50,41 @@ macOS / Linux 把路径换成 `$HOME/.agents/skills/grow-me` 或 `$HOME/.claude/
 
 收尾时，保持原 AI 对话运行。网页会列出本机其他 AI 工具，排除当前助手。选好审查者和模型后点「确认并查漏」，当前助手才会在授权范围内把必要的脱敏材料交给所选工具。调用可能消耗相应模型的额度。比如问了「名额保留多久，超时怎么处理」，只答了「两小时」，就只补问超时后的处理。最多补问一轮、三题，仍由你点击保存。
 
-本包自带 Grow 的本机探测模块，不用安装 Loop 或额外审查 Skill。当前支持已登录的 Claude Code 和 Codex 只读审查。其他工具可能显示为未就绪。换工具不一定换模型。没有合适选项时，可以重新检测或跳过。勾选「本次需求后续审查沿用此选择」会在完成查漏后把偏好带入本次交接清单，使用前仍会复核。[查漏与交接规则](references/gap-check.md)
+本包自带 Grow 的本机探测模块，不用安装 Loop 或额外审查 Skill。可使用已登录的 Claude Code、Codex 或通过只读登记的 ACP 服务。其他工具可能显示为未就绪。换工具不一定换模型。没有合适选项时，可以重新检测或跳过。勾选「本次需求后续审查沿用此选择」会在完成查漏后把偏好带入本次交接清单，使用前仍会复核。[查漏与交接规则](references/gap-check.md)
 
 内置目录之外的工具也能被发现。重新检测会查找本机 JetBrains、Zed 的 ACP 命令、全局 npm 包的 Agent 声明和部分具有明显特征的程序名。在 Windows 和 macOS 上还会检查常见的桌面应用位置。只读本机元数据，检测过程中不会自动安装或运行新发现的程序。只有名称匹配时可能误报。找不到安装信息、使用通用启动器或命令名没有特征时也可能漏报。
 
 页面会把新发现的工具标注为未验证。如果正在使用的助手也在其中，可以选它作为当前宿主。查漏仍需另选具备只读适配的工具。
 
-### AI 停了怎么办
+## 漏检与 ACP
+
+不知道工具品牌也可以补录。把路径换成你信任的本机程序的绝对路径。仅登记位置时不启动程序。两个 Skill 共用当前用户的 `~/.grow/agents/` 目录，登记不会修改项目路由。
+
+```sh
+node scripts/agents.mjs add local-tool "/absolute/path/to/program"
+node scripts/agents.mjs list
+node scripts/agents.mjs check local-tool
+node scripts/agents.mjs remove local-tool
+```
+
+若程序支持 [ACP v1 stdio](https://agentclientprotocol.com/protocol/v1/transports)，可以显式登记为 ACP。下面以 DeepSeek Harness 为例，`--` 之后的参数逐项原样传递。
+
+```sh
+node scripts/agents.mjs add my-dsh "/absolute/path/to/dsh" --acp -- --profile acp
+node scripts/agents.mjs check my-dsh
+```
+
+登记 ACP 或检查已有 ACP 时会启动你指定的程序，在空目录建会话，显示协议、恢复能力和工具提供的模型选项，不发送任务。程序本身可能联网或留存空会话。请先用原工具登录，勿把密钥放进参数。路径、启动参数等只写入本机登记文件。升级、迁移或修改启动参数后，核对来源并在原登记命令的 `--` 之前加 `--replace`。删除登记只移除本机记录。
+
+### 独立审查
+
+必须由人确认该程序有可靠的只读隔离，再用 `--acp --review` 登记。Grow 要求工具明确提供 `read-only` 或 `readonly` 模式并在每次委派时重新协商。只声明计划模式、无法切换权限或请求额外授权时会停止。普通检测、读取 IDE 配置或登记名称都不会自动授予审查权限。
+
+[ACP 本身不提供沙箱](https://agentclientprotocol.com/protocol/v1/security)。Grow 不给服务端开放客户端文件或终端能力，拒绝额外权限请求，但无法限制外部程序直接使用自己的系统权限。只登记可信的程序，使用受控的运行环境。
+
+登记通过后，在「AI 查漏一次」点「重新检测」。选择标为「ACP · 启动时复核只读」的工具并确认，才会向新建的独立会话提交脱敏材料。若对方报告工具调用，本次结果不采纳。Me 不复用该工具之前的会话。
+
+## AI 停了怎么办
 
 本机服务不带模型、不需要 API Key：**AI 对话负责出题和写方案，网页负责答题和展示。** 你的答案只交给你正在用的 AI 助手。
 
