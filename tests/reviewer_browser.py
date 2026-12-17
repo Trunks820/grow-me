@@ -39,7 +39,9 @@ def pick_flow(browser, work, viewport, final):
     page = browser.new_page(viewport=viewport, reduced_motion='reduce')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    readers = [{'tool': 'codex', 'readOnly': True, 'authorized': True, 'models': ['gpt-6.3-astra', 'gpt-6.2-sol']},
+    readers = [{'tool': 'grok', 'readOnly': True, 'onUse': True},
+               {'tool': 'dsh', 'readOnly': True, 'onUse': True},
+               {'tool': 'codex', 'readOnly': True, 'authorized': True, 'models': ['gpt-6.3-astra', 'gpt-6.2-sol']},
                {'tool': 'claude', 'readOnly': True, 'authorized': True, 'models': ['fable', 'opus', 'sonnet', 'haiku']}]
     try:
         for action in ['enable', 'start']:
@@ -68,6 +70,10 @@ def pick_flow(browser, work, viewport, final):
 
         model = picker.get_by_role('combobox', name='审查模型')
         expect(model).to_be_disabled()
+        picker.get_by_role('radio', name='Grok').check()
+        expect(model).to_have_value('')
+        expect(picker.get_by_role('button', name='确认并查漏')).to_be_enabled()
+        assert 'ACP' not in picker.inner_text() and 'CLI' not in picker.inner_text()
         picker.get_by_role('radio', name='Claude Code').check()
         expect(model.locator('option')).to_have_text(
             ['默认（Claude Code 自己选）', 'fable', 'opus', 'sonnet', 'haiku', '其他（自己填）'])
@@ -123,9 +129,34 @@ def rehost_flow(browser, work):
         service.close()
 
 
+def auth_flow(browser, work):
+    service = Service(work, seed([node('scope', '先做什么？', answered=True)]))
+    page = browser.new_page(viewport={'width': 390, 'height': 740}, reduced_motion='reduce')
+    try:
+        for action in ['enable', 'start']:
+            request(service.url, '/gap-check', {'action': action, 'expected_revision': service.state()['revision']})
+        host_post(service, 'catalog', host='codex', options=[
+            {'tool': name, 'readOnly': True, 'onUse': True} for name in ['grok', 'agy', 'dsh']])
+        page.goto(service.url)
+        page.get_by_role('radio', name='DeepSeek Harness').check()
+        page.get_by_role('button', name='确认并查漏').click()
+        wait_for(page, service, 'chosen')
+        host_post(service, 'ready', fingerprint='a' * 64)
+        host_post(service, 'begin')
+        host_post(service, 'failed', reason='cli_auth')
+        expect(page.get_by_text('DEEPSEEK_API_KEY', exact=False)).to_be_visible()
+        no_overflow(page)
+        page.get_by_role('button', name='跳过查漏，回到保存', exact=True).click()
+        expect(page.get_by_text('保存并生成任务文档', exact=True)).to_be_visible()
+    finally:
+        page.close()
+        service.close()
+
+
 def run(work):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
+        auth_flow(browser, work / 'auth')
         pick_flow(browser, work / 'desktop', {'width': 1280, 'height': 720}, '')
         pick_flow(browser, work / 'mobile', {'width': 390, 'height': 844}, 'gpt-6.2-sol')
         rehost_flow(browser, work / 'rehost')

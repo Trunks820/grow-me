@@ -73,7 +73,11 @@ export function changeReviewer(current, data, fromHost) {
       const readOnly = !detection && canCheckGaps(tool) && o.readOnly === true;
       // A menu for the picker, never proof that the account can use a model.
       const models = Array.isArray(o.models) ? o.models.filter(validModel).slice(0, 20) : [];
-      return [{ tool, ...(detection && { detection }), readOnly, ready: readOnly && o.authorized === true, models }];
+      const onUse = readOnly && o.onUse === true;
+      const needsKey = tool === 'dsh' && o.needsKey === true;
+      return [{ tool, ...(detection && { detection }), readOnly, ready: readOnly && !needsKey && (onUse || o.authorized === true),
+        ...(needsKey && { needsKey: true }),
+        ...(onUse && { onUse: true }), models }];
     });
     return { ...next, stage: 'pick', host: data.host, hostModel: data.hostModel, options, discovered, explicitHost: current.explicitHost,
       invalidated: stage !== 'discover' };
@@ -85,6 +89,11 @@ export function changeReviewer(current, data, fromHost) {
   if (data.action === 'begin') {
     check(stage === 'ready');
     return { ...current, ...next, stage: 'running' };
+  }
+  if (stage === 'running' && data.action === 'failed') {
+    const reason = ['cli_auth', 'cli_quota', 'cli_timeout', 'cli_permission', 'cli_version', 'cli_changed'].includes(data.reason)
+      ? data.reason : 'cli_failed';
+    return { ...current, ...next, stage: 'failed', reason };
   }
   check(stage === 'running' && data.action === 'reviewed');
   return { ...current, ...next, stage: 'reviewed' };

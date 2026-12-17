@@ -3,10 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { probeLocalReview } from '../vendor/grow-loop/src/local-probe.mjs';
 import { canCheckGaps, isDiscoveryId } from '../assets/agent-catalog.mjs';
-import { runAcp } from '../vendor/grow-loop/src/acp.mjs';
-import { readRegistration } from '../vendor/grow-loop/src/registry.mjs';
-import { getAdapter } from '../vendor/grow-loop/src/adapters/index.mjs';
-import { modelArgs, runBoundedCommand } from '../vendor/grow-loop/src/adapters/base.mjs';
+import { runAgent, singleArgs } from '../vendor/grow-loop/src/run-agent.mjs';
 import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
 import { isMain } from './entry.mjs';
 import { CheckError, localUrl } from './runtime-client.mjs';
@@ -34,9 +31,9 @@ async function catalog(ctx, choice) {
     host: report.host.tool, hostModel,
     discovered: report.tools.filter(t => (t.adapter === null || t.adapter === 'acp') && t.found &&
       [null, 'host_unknown', 'current_host'].includes(t.excluded)).map(t => t.tool),
-    options: report.tools.filter(t => !t.excluded).map(t => ({
+    options: report.tools.filter(t => !t.excluded || t.excluded === 'not_logged_in').map(t => ({
       tool: t.tool, readOnly: t.adapter_read_only, authorized: t.auth_status === 'verified_by_cli',
-      models: t.models, detection: t.detection_only, acp: t.adapter === 'acp'
+      onUse: t.check_on_use, needsKey: t.text_auth_required, models: t.models, detection: t.detection_only, acp: t.adapter === 'acp'
     }))
   });
 }
@@ -60,28 +57,7 @@ export async function prepareReviewer(ctx, choice) {
 
 // Keep the real invocation separate from detection, polling and browser requests.
 export function invocation(tool, model) {
-  if (tool === 'claude') return [
-    '-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--permission-mode', 'plan',
-    '--no-session-persistence', '--output-format', 'json', ...modelArgs(model)
-  ];
-  if (tool === 'codex') return [
-    'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
-    '--sandbox', 'read-only', '--json', ...modelArgs(model), '-'
-  ];
-  throw Error('所选工具没有可用的只读调用方式。');
-}
-
-function reviewText(tool, stdout) {
-  if (tool === 'claude') {
-    const result = JSON.parse(stdout);
-    if (result.type === 'result' && !result.is_error && result.subtype === 'success')
-      return result.result;
-    return null;
-  }
-  const events = stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
-  if (events.at(-1)?.type !== 'turn.completed' ||
-      events.some(e => ['error', 'turn.failed'].includes(e.type))) return null;
-  return events.findLast(e => e.type === 'item.completed' && e.item?.type === 'agent_message')?.item.text;
+  return singleArgs(tool, model);
 }
 
 async function run(args) {
@@ -126,15 +102,12 @@ async function run(args) {
   ctx.hostModel = flag('--host-model') || choice.hostModel;
   const report = await probeLocalReview({ ...options(choice, ctx.session_id), hostModel: ctx.hostModel });
   const executor = report.selection?.executor;
-  const acp = executor?.kind === 'acp' && executor.agent === choice.tool;
+  const named = ['auto', 'acp'].includes(executor?.kind) && executor.agent === choice.tool;
   if (report.action !== 'rechecked' || report.host.tool !== choice.host ||
-      !(acp || (canCheckGaps(choice.tool) && executor?.kind === choice.tool))) {
+      !(named || (canCheckGaps(choice.tool) && executor?.kind === choice.tool))) {
     await catalog(ctx, choice);
     return { action: 'ask_user', reason: report.reason ?? 'selection_changed' };
   }
-  const route = acp ? readRegistration(choice.tool) : null;
-  if (acp && (!route.acp || !route.review || route.stamp !== executor.registration_stamp))
-    throw Error('本机登记或只读授权有变化，请重新选择。');
   const summary = {
     tool: choice.tool, requested_model: choice.model, cross_model_verified: false
   };
@@ -145,20 +118,17 @@ async function run(args) {
     '按最新决定检查影响行为和验收的漏问、复合问题半答、矛盾、把建议当决定。' +
     '已有答案或明确待定不再追问。最多三项，每项给出原话、反例、影响及最小补问。没有就说没有。\n' + material;
   let text;
-  if (acp) {
-    const current = readRegistration(choice.tool);
-    if (current.stamp !== route.stamp) throw Error('本机登记已变化，请重新选择。');
-    const result = await runAcp(current, { cwd, prompt, readOnly: true, noTools: true,
-      model: choice.model, timeoutMs: 120000 });
-    text = result.text;
-  } else {
-    const { cmd } = getAdapter(choice.tool).resolveCommand({}, process.cwd());
-    const result = await runBoundedCommand(cmd, invocation(choice.tool, choice.model), {
-      exactExecutable: true, cwd, timeoutMs: 120000, stdinText: prompt
-    });
-    try { if (result.ok) text = reviewText(choice.tool, result.stdout); } catch { /* Never print raw CLI logs. */ }
+  try {
+    ({ text } = await runAgent({
+      tool: choice.tool, role: 'gap', cwd, prompt, model: choice.model,
+      fingerprint: executor.agent_fingerprint ?? executor.registration_stamp
+    }));
+  } catch (e) {
+    const reason = ['cli_auth', 'cli_quota', 'cli_timeout', 'cli_permission', 'cli_version', 'cli_changed'].includes(e.code)
+      ? e.code : 'cli_failed';
+    await update(ctx, running, 'failed', { reason });
+    throw Error(e.reviewMessage ?? '未取得可靠结果，请标记 unavailable，勿重复派发。');
   }
-  if (typeof text !== 'string' || !text.trim()) throw Error('未取得可靠结果，请标记 unavailable，勿重复派发。');
   await update(ctx, running, 'reviewed');
   return { ...summary, action: 'reviewed', review: defaultRedactor.redactString(text.trim()) };
 }

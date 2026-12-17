@@ -945,9 +945,10 @@ function showPicker() {
         update();
       });
       label.append(radio, el('span', toolNames[option.tool] ?? option.tool), el('small',
-        option.acp ? 'ACP · 启动时复核只读' :
+        option.needsKey ? '需配置 DEEPSEEK_API_KEY' :
+        option.acp || option.onUse ? '选用时检查只读权限' :
         option.detection === 'registered' ? '已登记 · 未开启只读查漏' :
-        option.detection === 'acp' ? 'ACP 配置 · 未验证只读' :
+        option.detection === 'acp' ? '编辑器已配置 · 未验证只读' :
         option.detection === 'package' ? '本机安装包 · 未验证只读' :
         option.detection === 'name' ? '名称匹配 · 未确认身份' :
         option.detection === 'desktop' ? '仅发现桌面应用 · 不能查漏' :
@@ -975,7 +976,7 @@ function showPicker() {
           tool: selected, model: chosenModel(), remember: remember.checked
         });
       });
-    } else picker.append(el('p', '没有可用的只读审查者。请检查登录和 ACP 只读登记后重新检测，或跳过。'));
+    } else picker.append(el('p', '没有可用的只读审查者。请检查登录和只读权限后重新检测，或跳过。'));
     picker.append(button('重新检测', () => reviewAction('refresh')));
   }
   picker.append(button('跳过查漏，回到保存', () => gapAction('skip')));
@@ -986,6 +987,17 @@ function renderWaiting() {
   if (gapCheck === 'checking') {
     if (reviewer?.stage === 'pick') {
       card.append(button('选择查漏助手', showPicker, true),
+        button('跳过查漏，回到保存', () => gapAction('skip')));
+      return;
+    }
+    if (reviewer?.stage === 'failed') {
+      const explanation = {
+        cli_auth: reviewer.tool === 'dsh' ? '请在启动助手前配置 DEEPSEEK_API_KEY。' : '请先在所选工具里登录。',
+        cli_quota: '当前额度不足或请求被限流。', cli_timeout: '等待超时，未重试。',
+        cli_permission: '无法保证只读权限。', cli_version: '当前版本不支持只读查漏。',
+        cli_changed: '程序已更新或位置变化，请重新核对。'
+      }[reviewer.reason] ?? '没有收到完整的只读答复。';
+      card.append(el('p', (toolNames[reviewer.tool] ?? reviewer.tool) + ' 查漏未完成。' + explanation, 'w'),
         button('跳过查漏，回到保存', () => gapAction('skip')));
       return;
     }
