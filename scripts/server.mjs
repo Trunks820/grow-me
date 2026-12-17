@@ -97,7 +97,7 @@ async function serve(arg, output) {
   const css = readFileSync(new URL('../assets/style.css', import.meta.url));
   const treeScript = readFileSync(new URL('../assets/tree.mjs', import.meta.url));
   const modules = new Map(
-    ['app.mjs', 'topics.mjs', 'presentation.mjs', 'answers.mjs', 'agent-catalog.mjs'].map(name => [
+    ['app.mjs', 'ideas.mjs', 'topics.mjs', 'presentation.mjs', 'answers.mjs', 'agent-catalog.mjs'].map(name => [
       '/' + name,
       readFileSync(new URL('../assets/' + name, import.meta.url))
     ])
@@ -202,7 +202,9 @@ async function serve(arg, output) {
         throw new InputError('仅在收尾时查漏一次。', 409);
       // Withdraw an outstanding offer and invalidate old save requests before notifying the host.
       const fromOffer = documents.phase === 'offered';
-      save({ ...tree, revision: tree.revision + 1 }, fromOffer ? 'gap_check' : null);
+      const next = { ...tree, revision: tree.revision + 1 };
+      if (data.ideas !== undefined && !fromOffer) next.core_ideas = { proposed: data.ideas };
+      save(next, fromOffer ? 'gap_check' : null);
       if (!fromOffer) runtimeLog.recordGapCheck('checking', tree.revision);
       progress.renewWorkLease();
       return;
@@ -257,6 +259,7 @@ async function serve(arg, output) {
     const next = answers.length
       ? submitRound(tree, { ...data, answers })
       : { ...tree, revision: tree.revision + 1 };
+    delete next.core_ideas;
     save(next, 'request_plan');
   }
   function json(res, status, value) {
@@ -339,6 +342,8 @@ async function serve(arg, output) {
     onEvent: (event, detail) => runtimeLog.append(event, detail),
     onChange: () => broadcastChange('document')
   });
+  if (tree.status === 'active' && tree.core_ideas && !['checking', 'enabled'].includes(progress.gapCheck))
+    documents.control({ action: 'offer', expected_revision: tree.revision });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -676,20 +681,24 @@ async function serve(arg, output) {
           )
             throw new InputError('invalid work timing', 400);
           if (data.action === 'start') {
+            const targeted = data.targeted === true && data.final_round !== true;
+            const pending = tree.nodes.some(n => n.round === tree.current_round && n.status === 'pending');
             if (
               tree.status !== 'active' ||
-              !tree.nodes.some(n => n.round === tree.current_round && n.status === 'pending') ||
+              progress.planRequested || documents.phase === 'offered' ||
               tree.nodes.some(n => n.status === 'needs_review') ||
-              data.final_round !== true
+              (targeted ? pending || progress.gapCheck === 'checking' : !pending || data.final_round !== true)
             )
               throw new InputError(
-                'code reading belongs to the final-round user-answer window',
+                'use targeted reads between rounds or final-round reads while answering',
                 409
               );
             if (progress.work.has(data.operation_id))
               throw new InputError('work already started', 409);
-            progress.work.set(data.operation_id, Date.now());
+            const mode = targeted ? 'fact' : 'final';
+            progress.work.set(data.operation_id, { at: Date.now(), mode, revision: tree.revision });
             runtimeLog.append('code_read_start', {
+              mode,
               revision: tree.revision,
               operation_id: data.operation_id
             });
@@ -699,7 +708,9 @@ async function serve(arg, output) {
             runtimeLog.append('code_read_end', {
               revision: tree.revision,
               operation_id: data.operation_id,
-              elapsed_ms: Date.now() - started,
+              mode: started.mode,
+              start_revision: started.revision,
+              elapsed_ms: Date.now() - started.at,
               exit_code: Number.isInteger(data.exit_code) ? data.exit_code : null
             });
             progress.work.delete(data.operation_id);
@@ -729,6 +740,15 @@ async function serve(arg, output) {
         if (url.pathname === '/document/control') {
           if (data.action === 'offer' && ['enabled', 'checking'].includes(progress.gapCheck))
             throw new InputError('请先通过 /gap-check 开始或结束本次查漏。', 409);
+          if (data.action === 'offer' && data.ideas !== undefined) {
+            if (progress.planRequested || data.expected_revision !== tree.revision ||
+                tree.status !== 'active' || tree.nodes.some(n => n.status !== 'answered'))
+              throw new InputError('请按最新回答重新收尾，提前结束时不再发起确认。', 409);
+            save({ ...tree, revision: tree.revision + 1, core_ideas: { proposed: data.ideas } });
+            data.expected_revision = tree.revision;
+          }
+          if (data.action === 'save' && data.confirm_ideas === true && req.headers.origin !== allowedOrigin)
+            throw new InputError('请在访谈页面确认核心想法。', 403);
           const result = documents.control(data);
           if (['save', 'retry'].includes(data.action)) progress.userEvent(data.action);
           else if (data.action !== 'close') progress.renewWorkLease();
@@ -750,7 +770,7 @@ async function serve(arg, output) {
           save(publishRound(tree, data));
           progress.renewWorkLease();
         } else if (url.pathname === '/finish') {
-          save(finish(tree, data));
+          save(finish(tree, { expected_revision: data.expected_revision }));
           for (const waiter of aiWaiters) waiter.done('session_finished');
           json(res, 200, { status: 'complete', revision: tree.revision });
           setImmediate(stop);

@@ -175,6 +175,19 @@ export function effectiveFollowups(nodes) {
   return result;
 }
 
+// Submission closes a question. Only a settled answer can be a premise for new work.
+export function decisionStates(nodes) {
+  const replaced = replacedQuestionIds(nodes);
+  const waiting = inFlightQuestionIds(nodes);
+  return new Map(nodes.map(n => [n.id,
+    n.status !== 'answered' ? n.status :
+    replaced.has(n.id) ? 'replaced' :
+    isUnclear(n.answer) ? 'unclear' :
+    isDeferred(n.answer) ? 'deferred' :
+    waiting.has(n.id) ? 'awaiting_followup' : 'confirmed'
+  ]));
+}
+
 // Shared answer rules. A recommendation never changes this value.
 export function selectionValid(node, answer) {
   if (!answer || !Array.isArray(answer.option_ids) || typeof answer.text !== 'string') return false;

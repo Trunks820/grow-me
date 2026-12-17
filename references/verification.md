@@ -1,5 +1,7 @@
 # 验证与计时
 
+发布前运行 `python tests/completion_browser.py --work <目录>` 验证收尾编辑、恢复、查漏返回、来源变化和保存，再加 `--screens` 跑跨尺寸检查。后者在 Chromium 的不同视口与像素密度下实测长问题、五条归纳、回看原话、末条编辑、缩小可用高度、移除及撤销、再次打开。缩小视口用于模拟键盘挤占空间，不代表已验收真机输入法。
+
 运行 npm test 保留已有场景；再运行 tests/browser_acceptance.py、tests/bud_note_browser.py、tests/wait_flow_browser.py、tests/seeded_growth.py、tests/choices_browser.py 和 tests/answer_edit_browser.py。
 
 `tests/answer_edit_browser.py --work <目录>` 验证选择题不选、只写原话也能确认（单选在框里有字或改答案时出现「好了」，再点已选项可取消），改本轮已答的题后点 × 保留只补的一句并接着回到没答的题、按 Esc 只关闭，底栏「下一题」在气泡关着时出现、在 320 和 390 宽度不溢出，以及整轮提交后原话原样存进 tree.json。开发依赖见 requirements-dev.txt。运行命令的 Windows 用 python，macOS/Linux 用 python3。

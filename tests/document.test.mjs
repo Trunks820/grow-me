@@ -456,15 +456,16 @@ test('a table nested in an acceptance cell does not shift the evidence column', 
   assert.equal(validateTask(nested, { handoff: true }).valid, true);
 });
 
-// Core ideas: three to five lines traced to confirmed answers, handed to the loop beside the packs.
+// Legacy cards without explicit confirmation stay readable, but confer no authority.
 const ideasPage = () => readFileSync(join(acceptanceFixtures, 'core-ideas.html'), 'utf8');
 
 test('core ideas go into the handoff with their sources, and a plan without them only gets a reminder', () => {
   const { status, report } = handoffReport('core-ideas');
   assert.equal(status, 0);
   assert.equal(report.warnings, undefined);
-  assert.deepEqual(report.core_ideas, {
-    confirmed: true,
+  assert.equal(report.core_ideas, undefined);
+  assert.deepEqual(validateTask(ideasPage(), { handoff: true }).core_ideas, {
+    confirmed: false,
     items: [
       { id: 'I1', text: '错题本只记「下次怎么做」。能变成下次照着做的规矩才进错题本。（出自第 1 题）', sources: ['decided-scope'] },
       { id: 'I2', text: '宁少勿滥。对不上的规矩比没有还糟。（出自第 1、2 题）', sources: ['decided-scope', 'decided-pick'] },
@@ -481,12 +482,12 @@ test('core ideas go into the handoff with their sources, and a plan without them
   assert.equal(validateTask(readFileSync(join(acceptanceFixtures, 'ac-good.html'), 'utf8')).warnings, undefined);
 });
 
-test('core ideas need three to five lines, each traced to a confirmed answer on the page', () => {
+test('core ideas need at most five AI lines, each traced to a confirmed answer on the page', () => {
   const page = ideasPage();
   const extra = [5, 6].map(n => `<li data-kind="idea" id="I${n}" data-sources="decided-pick">第 ${n} 条。</li>`).join('');
-  assert.deepEqual(validateTask(page.replace('</ol>', extra + '</ol>'), { handoff: true }).errors, ['核心想法要 3–5 条，现在是 6 条']);
+  assert.deepEqual(validateTask(page.replace('</ol>', extra + '</ol>'), { handoff: true }).errors, ['核心想法要 1–5 条，现在是 6 条']);
   const two = page.replace(/<li data-kind="idea" id="I[34]"[^\n]*\n/g, '');
-  assert.deepEqual(validateTask(two, { handoff: true }).errors, ['核心想法要 3–5 条，现在是 2 条']);
+  assert.deepEqual(validateTask(two, { handoff: true }).errors, []);
   assert.deepEqual(validateTask(page.replace(' data-sources="decided-place"', ''), { handoff: true }).errors,
     ['I3 没写出自哪几题：加 data-sources，写上页面里已定回答的编号']);
   assert.deepEqual(validateTask(page.replace('data-sources="decided-place"', 'data-sources="decided-nowhere"'), { handoff: true }).errors,
@@ -510,14 +511,18 @@ test('unconfirmed core ideas and their change record reach the handoff', () => {
 });
 
 test('the exported manifest carries the core ideas next to the packs', async t => {
-  const s = handoffFixture(t, frozen => { frozen.nodes[0].answer = { option_ids: [], text: '只记下次怎么做' }; });
+  const s = handoffFixture(t, frozen => {
+    frozen.nodes[0].answer = { option_ids: [], text: '只记下次怎么做' };
+    frozen.nodes.push({ ...frozen.nodes[0], id: 'core-ideas', question: '确认这些核心想法吗？',
+      depends_on: [], answer: { option_ids: [], text: '行' } });
+  });
   for (const { id } of s.status.source.chapters) {
     const { chapter_id, title, deferred_questions, html } = renderChapter(s.status, s.frozen, id, '<p>章节说明</p>');
     s.put(`chapter-${id}`, 'chapter', html, { chapter_id, title, ...(deferred_questions && { deferred_questions }) });
   }
   const lines = ['只记下次怎么做。', '宁少勿滥。', '放在看得见的地方。'];
   const ideas = lines.map((line, n) => `<li data-kind="idea" id="I${n + 1}" data-sources="${decisionId('a')}">${line}</li>`).join('');
-  s.put('design', 'design', `<section data-kind="ideas" id="core-ideas"><h3>核心想法</h3><ol>${ideas}</ol></section>
+  s.put('design', 'design', `<section data-kind="ideas" id="core-ideas" data-confirmed="true"><h3>核心想法</h3><ol>${ideas}</ol></section>
     <p data-kind="requirement" id="R1">报名后发送通知</p>
     <ul><li data-kind="question" id="Q1">谁维护<strong>通知模板</strong>？</li><li data-kind="question" id="Q2">谁确认交付日期？</li></ul>`);
   await s.assemble();
@@ -531,6 +536,37 @@ test('the exported manifest carries the core ideas next to the packs', async t =
   // The card opens the design view, ahead of the chapters.
   const page = readFileSync(s.file, 'utf8');
   assert.ok(page.indexOf('data-kind="ideas"') < page.indexOf('class="chapter"'));
+});
+
+test('only the frozen list reaches the final card and the handoff, including user additions', async t => {
+  const original = { id: 'one', title: '旧归纳', reason: '归纳依据', sources: ['a'] };
+  const proposed = [original, { ...original, id: 'two', title: '不必贯穿所有开发项' }];
+  const items = [{ ...original, title: '只选 A & B <当前>' }, { id: 'user-1', title: '自行补充', reason: '', sources: [] }];
+  for (const [confirmed, kept] of [[true, items], [true, []], [false, []]]) {
+    const s = handoffFixture(t, tree => {
+      tree.core_ideas = { proposed, confirmed, items: kept };
+    });
+    for (const { id, title } of s.status.source.chapters) {
+      const part = renderChapter(s.status, s.frozen, id, '<p>说明</p>');
+      s.put('chapter-' + id, 'chapter', part.html, { chapter_id: id, title, deferred_questions: part.deferred_questions });
+    }
+    await s.assemble();
+    const page = readFileSync(s.file, 'utf8');
+    const manifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
+    if (kept.length) {
+      assert.equal(manifest.core_ideas.confirmed, true);
+      assert.deepEqual(manifest.core_ideas.items.map(i => i.text), ['只选 A & B <当前> 归纳依据', '自行补充']);
+      assert.deepEqual(manifest.core_ideas.items[0].sources, ['decided-a']);
+      assert.equal(manifest.core_ideas.changes.length, 2);
+      assert.match(page, /A &amp; B &lt;当前&gt;/);
+      writeFileSync(s.file, page.replace('只选 A', '擅自改为 C'));
+      await assert.rejects(s.assemble('--existing'), /冻结确认记录/);
+    } else {
+      assert.equal(manifest.core_ideas, undefined);
+      assert.equal(page.includes('AI 归纳，尚未确认'), !confirmed);
+      if (confirmed) assert.ok(!page.includes('旧归纳'));
+    }
+  }
 });
 
 test('an unanswered core-ideas question marks the ideas as not seen instead of holding up the loop', async t => {
@@ -551,7 +587,7 @@ test('an unanswered core-ideas question marks the ideas as not seen instead of h
     <ul><li data-kind="question" id="Q1">谁维护<strong>通知模板</strong>？</li><li data-kind="question" id="Q2">谁确认交付日期？</li></ul>`);
   await s.assemble();
   const manifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
-  assert.equal(manifest.core_ideas.confirmed, false);
+  assert.equal(manifest.core_ideas, undefined);
   assert.ok(!manifest.packs.flatMap(({ open_questions }) => open_questions).some(question => question.startsWith('核心想法')));
   const page = readFileSync(s.file, 'utf8');
   assert.doesNotMatch(page, /data-kind="question"[^>]*>[^<]*<[^>]*>[^<]*<\/span> <a[^>]*>核心想法/);

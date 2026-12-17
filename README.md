@@ -4,13 +4,17 @@
 
 把逐轮澄清搬到本机网页：小精灵「圆麻薯」停在一颗芽旁边问你一个问题，你答完，芽开成花，它接一句话；一轮答完，它提着篮子把答案送给 AI；追问沿着依赖长出新枝。保存后，每个话题结成一颗果子，点开就是方案里对应的一章。
 
-**v0.5.0 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
+**v0.6.0 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
 
 [下载独立版 ZIP](https://github.com/Trunks820/grow-me/archive/refs/heads/main.zip) · [新版发布记录](https://github.com/Trunks820/grow/releases) · [旧版存档](https://github.com/Trunks820/grow-me/releases)
 
 ![圆麻薯停在芽旁提问：合成示例，非真实用户数据](docs/images/ask-preview.png)
 
 ## 怎么用
+
+访谈中，标记「待定」的暂选留到以后再决定。「没看懂」会先换个说法，其他话题可以继续。AI 在出题前可以针对影响选项的事实只读核对相关代码。
+
+保存前，麻薯会把有依据的核心想法放到单独的确认面板。展开来源可以回看原话，树上相应的花也会亮起。你可以直接修改、移除、撤销或补充。移除只影响核心想法，原回答仍保留。选择「不确认，先出方案」时，归纳不会成为交接要求。
 
 需要 Node.js 22+，以及一个能读取 `SKILL.md`、运行终端命令的 AI 编码助手。保存方案不再需要 Python。
 

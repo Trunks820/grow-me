@@ -71,39 +71,24 @@ List the confirmed interview answers each work item relies on in `data-decisions
 
 ## 核心想法
 
-设计方案最前面放一张核心想法卡片：3–5 条「这件事最要紧的是什么、为什么」。每条先加粗写一句话，再写为什么，最后写出自第几题。用 `data-sources` 写这条依据的已定回答编号，跟开发项的 `data-decisions` 用同一套 `decided-…` 编号。
+最终 `offer` 请求里加 `ideas`。如已启用独立查漏，把它附在 `/gap-check` 的 `start` 上，查漏无需补问时才展示。若有补问，之前的归纳作废，答完后重新生成。用户从保存页发起查漏时不用重发。收到 `plan_requested` 立即按普通 `offer` 收尾，不附 `ideas`。没有合适来源就省略，不编造。
 
-```html
-<section data-kind="ideas" id="core-ideas">
-  <h3>核心想法</h3>
-  <ol>
-    <li data-kind="idea" id="I1" data-sources="decided-scope decided-record"><strong>错题本只记「下次怎么做」。</strong>这次哪里错了归审查记录管，能变成下次照着做的规矩才进错题本。（出自第 2、5 题）</li>
-  </ol>
-</section>
+```json
+{
+  "action": "offer",
+  "expected_session_id": "当前会话",
+  "expected_revision": 8,
+  "ideas": [
+    {"id":"I1", "title":"只记下次怎么做", "reason":"下次能够直接照着做，才值得长期保留。", "sources":["scope","record"]}
+  ]
+}
 ```
 
-卡片写在 `view:design` 的 html 里，组装时会挪到设计方案最前面、各章之前。
+每条只说一个结论和理由，通常 3–5 条，简单需求一条也够。`id` 为稳定短编号，重新归纳时同一事项保留原编号。`sources` 填仍有效的已定题目 ID，不能填章节号、未决原话或 `decided-…`。如已有追问定案，须包含对应的新题。不得把猜测、待定内容或已拒绝的分支写进结论。发布成功后重新读取修订号。
 
-这几条来自最后一轮的「核心想法」那道题。这道题的节点 `id` 固定写 `core-ideas`，`input` 是 `text`，题面像这样：
+网页允许逐条编辑、移除、撤销和直接补充，修改在确认前只是本地草稿。移除只表示不放在核心想法里，原题原话仍有效。保存后先读冻结树 `core_ideas`。只有 `confirmed` 为 `true` 时，才按 `items` 的原文写各章，不得沿用 `proposed` 中已被修改或移除的说法。未经确认的归纳只作提示，不能进入开发要求、验收依据或正式交接约束。
 
-```text
-核心想法：我从你的回答里归纳了 3 条，loop 做每个包都会带着。这是 AI 归纳的，改哪条直接写，没意见回「行」。
-1. 错题本只记「下次怎么做」：这次哪里错了归审查记录管，能变成下次照着做的规矩才进错题本。（出自第 2、5 题）
-2. 宁少勿滥：塞进任务书的每一条都占执行者的注意力，对不上的规矩比没有还糟。（出自第 4 题）
-3. 放在人看得见、改得了的地方：跟代码一起进仓库，你能直接打开、改、删。（出自第 1、3 题）
-```
-
-`rationale` 写「决定 loop 每个包都要守住的几条」。卡片以回答为准：用户回「行」就照题面写，改了哪条就照改的写。用户没答到这道题就出方案时，这道题不算待定的题，照样归纳写进卡片，在卡片上加 `data-confirmed="false"`，标题后面写 `<span class="question-origin">AI 归纳，你还没看过</span>`。还没有已定回答可以引用时（比如第一轮就出方案），不写这张卡片，交接只多一条提醒。
-
-交接时，清单顶层多一个 `core_ideas`。它带 `confirmed`、每条的 `id`、`text`、`sources`，以及改动记录 `changes`。loop 把这几条原样放进每个包的开发和审查任务书。没有这张卡片的方案照样能交接，只多一条提醒。
-
-方案定下以后改主意，就改卡片里那一条，再在卡片里追加一行改动记录。旧记录不删。用户看过、改过以后，去掉 `data-confirmed="false"` 和那个标记：
-
-```html
-<ul>
-  <li data-kind="idea-change" id="IC1" data-at="2026-12-20">原来：<span data-field="from">……</span> → 现在：<span data-field="to">……</span>，因为 <span data-field="why">……</span></li>
-</ul>
-```
+新访谈由组装器直接生成卡片、来源及修改记录，写作时不要再手写 `data-kind="ideas"` 卡片。确认后保留的条目由程序写进 `task.manifest.json` 顶层 `core_ideas`，全部移除或跳过确认时无此项。旧访谈的文字题仍可回看，旧文档缺少明确确认标记时，不据此认定用户已确认。
 
 ## 验收怎么写
 

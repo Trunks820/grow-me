@@ -40,6 +40,42 @@ function legacyV2() {
   return JSON.parse(readFileSync(new URL('fixtures/legacy-v2.tree.json', import.meta.url), 'utf8'));
 }
 
+test('older tentative choices stay unresolved, and other branches can proceed', () => {
+  const base = tree([
+    node('maybe', { status: 'answered', answer: { option_ids: ['a'], deferred: true, text: '' } }),
+    node('yes', { status: 'answered', answer: { option_ids: ['b'], text: '' } })
+  ]);
+  const publish = n => publishRound(base, { expected_revision: 0, round: 2, nodes: [n] });
+  assert.throws(() => publish(node('detail', { round: 2, depends_on: ['maybe'] })), /deferred/);
+  assert.throws(() => publish(node('advice', { round: 2, recommendation: {
+    option_ids: ['a'], reason: '暂选不能做前提', source_ids: ['maybe']
+  } })), /recommendation/);
+  const ctx = interviewContext(publish(node('other', { round: 2, depends_on: ['yes'] })));
+  assert.deepEqual(ctx.decision_index.map(x => x.decision), ['deferred', 'confirmed', 'pending']);
+  assert.equal(ctx.earlier_decisions[0].decision, 'deferred');
+  assert.match(ctx.earlier_decisions[0].summary, /待定.*邮件通知/s);
+});
+
+test('idea offers require settled evidence and cannot authorize themselves', async t => {
+  const s = await service(t, tree([
+    node('pending', { status: 'answered', answer: { option_ids: ['a'], deferred: true, text: '' } }),
+    node('a', { status: 'answered', answer: { option_ids: ['b'], text: '' } })
+  ]));
+  const idea = { id: 'I1', title: '使用站内信', reason: '不需要外部账号', sources: ['a'] };
+  const send = data => s.post('/document/control', { expected_revision: 0, action: 'offer', ...data });
+  assert.equal((await send({ ideas: [{ ...idea, sources: ['pending'] }] })).status, 400);
+  assert.equal((await send({ ideas: [idea, idea] })).status, 400);
+  assert.equal((await send({ ideas: [idea] })).status, 200);
+  assert.equal((await send({ action: 'save' })).status, 409);
+  assert.equal((await send({ action: 'save', expected_revision: 1, confirm_ideas: true, items: [idea] })).status, 403);
+  const restarted = await s.start();
+  const status = await (await fetch(restarted.url + '/document/status')).json();
+  assert.equal(status.phase, 'offered');
+  assert.equal(status.offered_revision, 1);
+  assert.equal((await send({ action: 'save', expected_revision: 1 })).status, 200);
+  assert.deepEqual((await s.state()).core_ideas, { proposed: [idea], confirmed: false, items: [] });
+});
+
 test('v2 validates optional mascot replies without changing the answer source digest', () => {
   const seed = tree([
     node('single', { input: 'single_choice', options: [{ id: 'a', label: '邮件通知' }],

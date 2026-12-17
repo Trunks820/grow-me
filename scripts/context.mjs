@@ -1,14 +1,15 @@
 import { fingerprint } from './document.mjs';
-import { replacedQuestionIds, supersededBy } from '../assets/answers.mjs';
-import { answerText, chapterIdsByNode } from '../assets/topics.mjs';
+import { decisionStates, supersededBy } from '../assets/answers.mjs';
+import { displayAnswer, chapterIdsByNode } from '../assets/topics.mjs';
 import { recommendationView } from './recommendations.mjs';
 
 function rephraseIndex(tree) {
-  const replaced = replacedQuestionIds(tree.nodes);
+  const states = decisionStates(tree.nodes);
   const superseded = supersededBy(tree.nodes);
   return n => ({
     ...(n.rephrases ? { rephrases: n.rephrases } : {}),
-    ...(replaced.has(n.id) ? { replaced: true } : {}),
+    decision: states.get(n.id),
+    ...(states.get(n.id) === 'replaced' ? { replaced: true } : {}),
     ...(superseded.has(n.id) ? { superseded_by: superseded.get(n.id).map(t => t.id) } : {})
   });
 }
@@ -61,8 +62,8 @@ export function interviewContext(tree) {
         id: n.id,
         question: clip(n.question, 60),
         question_abridged: n.question.length > 60,
-        summary: clip(answerText(n), 160),
-        abridged: answerText(n).length > 160,
+        summary: clip(displayAnswer(n), 160),
+        abridged: displayAnswer(n).length > 160,
         ...rephraseMeta(n)
       })),
     recent_answers: tree.nodes

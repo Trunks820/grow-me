@@ -12,7 +12,8 @@ import { InputError, finish } from './model.mjs';
 import { chapters } from '../assets/topics.mjs';
 import { publicError } from '../assets/presentation.mjs';
 import { expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
-import { hasHtmlDecisionContract, validateTask } from './validate-task.mjs';
+import { hasHtmlDecisionContract, validateTask, taskDefinitions } from './validate-task.mjs';
+import { ideasCard } from './ideas.mjs';
 
 const requireValue = (ok, message, code = 409) => {
   if (!ok) throw new InputError(message, code);
@@ -75,6 +76,12 @@ export function validateDocument(
   );
   requireValue(new Set(ids).size === ids.length, '文档有重复锚点', 422);
   const hasDecisionContract = hasHtmlDecisionContract(content);
+  if (tree.core_ideas) {
+    const card = ideasCard(tree);
+    const ideas = html => taskDefinitions(html).filter(d => ['ideas', 'idea', 'idea-change'].includes(d.kind));
+    requireValue((!card || body.includes(card)) && JSON.stringify(ideas(content)) === JSON.stringify(ideas(card)),
+      '核心想法与冻结确认记录不一致，请重新组装', 422);
+  }
   const required = [
     'design-view',
     'plan-view',

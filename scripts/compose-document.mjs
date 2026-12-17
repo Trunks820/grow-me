@@ -1,9 +1,10 @@
 import { isMain } from './entry.mjs';
 import { readFileSync, writeFileSync, readdirSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import { isDeferred } from '../assets/answers.mjs';
+import { isConfirmed, isDeferred } from '../assets/answers.mjs';
 import { chapterAnchor } from '../assets/topics.mjs';
 import { validateDocument } from './document.mjs';
+import { ideasCard as frozenIdeasCard } from './ideas.mjs';
 import { readTaskHtml } from './read-task.mjs';
 import { CORE_IDEAS_NODE, expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
 import { hasHtmlDecisionContract, taskDefinitions, validateTask } from './validate-task.mjs';
@@ -142,7 +143,9 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   // The core ideas card opens the design view, ahead of the chapters.
   const designPart = design?.html ?? pending;
   const ideasCard = designPart.match(/<section\b[^>]*\bdata-kind=(["']?)ideas\1[\s>][^>]*>?[\s\S]*?<\/section>/)?.[0] ?? '';
-  const designHtml = ideasCard + chapterHtml + designPart.replace(ideasCard, '');
+  if (tree?.core_ideas && ideasCard) throw Error('核心想法由冻结记录生成，请移除手写卡片');
+  const designHtml = (tree?.core_ideas ? frozenIdeasCard(tree) : ideasCard) +
+    chapterHtml + designPart.replace(ideasCard, '');
   const plan = views.get('plan')?.html ?? pending;
   const acceptance = acceptanceTable(views.get('acceptance')?.html ?? pending);
   const definitions = taskDefinitions(decisions + designHtml + plan + acceptance);
@@ -216,11 +219,14 @@ function validateHandoff(file, tree, jobId) {
     requiredSourceNodes: hasDecisionContract ? expectedSourceNodesForTree(tree) : null
   });
   if (!report.valid) throw Error(report.errors.join('；'));
+  const approved = tree.core_ideas
+    ? tree.core_ideas.confirmed
+    : isConfirmed(tree.nodes.find(n => n.id === CORE_IDEAS_NODE));
   return {
     manifest: {
       project: tree.topic,
       upstream_source: `grow-me session ${tree.session_id} / revision ${tree.revision}`,
-      ...(report.core_ideas && { core_ideas: report.core_ideas }),
+      ...(approved && report.core_ideas?.confirmed && { core_ideas: report.core_ideas }),
       packs: report.packs
     },
     warnings: report.warnings ?? []

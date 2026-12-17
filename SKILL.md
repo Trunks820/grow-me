@@ -34,8 +34,10 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
    - **A. 后台命令结束能唤回 AI**（如 Claude Code）：用宿主后台启动 `check.mjs --wait`，然后结束本条回复；按事件回执继续。
    - **B. 做不到**：本条回复内每约 10 秒运行一次 `check.mjs`，直到收到用户事件。
    - 发现用户提交必须走 `check.mjs`（含 `--wait`）。直接读 `tree.json` 或 `curl /state` 不会向页面报到，超时后用户会看到 AI 暂停。出题或写作预计连续 3 分钟以上不发布、不查询时，按 runtime 开心跳，做完即停并短查。
-4. 中间出题只用 `/context`、必要时 `/state`，疑问记入「待核对」。预计最后一轮时，经 [计时入口](references/runtime.md#集中查代码) 集中查代码（`work.mjs` 自带心跳），先读仓库根目录的 `VERIFY.md`，没有就读 `AGENTS.md` 或 README 里的启动和测试命令，写验收时照抄；都没有就在「还没定的」记一条「缺怎么跑起来的说明」（[说明书模板](references/verify-template.md)）。无新问题时，先读合约的「Document handoff」、[内置写作指引](references/writer-guide.md)、[分章交付](references/progressive-writer.md)、`assets/writer-shell.html` 和已安装的 project-requirement-writer，再 offer。
-   - 预计最后一轮时加一道 id 为 `core-ideas` 的文字题「核心想法」：题面列从已答题里归纳的 3–5 条「最要紧的是什么、为什么」并注明出处，可改可回「行」；定稿以回答为准，没答到就出方案时标「AI 归纳，你还没看过」（[写法](references/writer-guide.md#核心想法)）。
+4. 每次提交、修改、换问或复核后，按最新 `/context` 从原始目标重想剩下的问题。`answered` 只表示已提交。看 `decision` 和替代关系，摘要截断、含否定或有歧义时回 `/state` 看原话。暂选不能当承诺，已被替代的看后续定案。遇到新依赖、范围变化或前后冲突，指出原决定、新信息和影响，只把要改的地方交给用户确认，不静默改旧答。
+   - 发题前逐题自检。用户已经明确的不要换个说法再问。明确排除的分支不问细节，未选某个选项不能推断为拒绝。上游待定就搁置相关细节，没看懂先解释再用 `rephrases` 换问。无关分支照常推进。依赖答案才成立的问题不要并排放在同一轮。只问会改变方案且必须由人取舍的事，不凑题数。
+   - 开场调查复用到后续各轮。若某个未知事实会直接改变问题是否成立、选项或推荐，提交后出题前可经 [计时入口](references/runtime.md#集中查代码) 用 `work.mjs --fact` 只读核对相关片段，查清就不问。不要每轮扫仓。其余留到预计末轮作答时经 `--final-round` 集中核对。先看项目 `VERIFY.md`，没有就看 `AGENTS.md` 或 README 的运行和测试命令，写验收时照抄。都没有就记「缺怎么跑起来的说明」（[模板](references/verify-template.md)）。
+   - 收尾对照最初目标、明确排除项、矛盾、关键遗漏与必须保留的旧行为，分清用户决定、AI 建议和未决事项。读合约的「Document handoff」、[写作指引](references/writer-guide.md)、[分章交付](references/progressive-writer.md)、`assets/writer-shell.html` 和已安装的 project-requirement-writer。无需新问题时，按[核心想法](references/writer-guide.md#核心想法)将 `ideas` 附在 `offer` 或已开启查漏的 `start` 上。页面在查漏后展示，补问后重新归纳。不要再发 `core-ideas` 文字题，不为确认另加一轮，绝不代用户确认或保存。
    - 收到 `request_plan` 或查到 `plan_requested: true` 时，丢弃未发布题目，按当前答案准备 offer 并等待用户保存。
    - 其余情况仅当短查回执出现 `gap_check: "enabled"` 且正准备 offer，或出现 `gap_check: "checking"`（含用户点击「AI 查漏一次」）时，按[保存前查漏](references/gap-check.md)处理。继续使用 `check.mjs` 让网页列出候选，等待用户选择。只有 `reviewer.stage: "ready"` 且获准后才按所选工具查漏。不能默认派同模型子助手。最多集中补问一轮，仍由用户保存。
 5. 保存后用 `check.mjs` 回执的 `document.job_id` 执行 claim，不再新开代码调查。用 `render-chapter.mjs` 渲染冻结答案原话，AI 只写说明。**每写完一章，立刻运行 `compose-document.mjs --preview --url <local-url>` 发布成功，再写下一章。** 写法、编号、关联和定稿校验按写作指引与分章交付。交接只取方案与冻结访谈，不查代码、不估改动规模。

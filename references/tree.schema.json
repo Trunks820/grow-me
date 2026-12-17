@@ -51,6 +51,7 @@
             "complete"
           ]
         },
+        "core_ideas": { "$ref": "#/$defs/coreIdeas" },
         "nodes": {
           "type": "array",
           "minItems": 1,
@@ -58,6 +59,28 @@
             "$ref": "#/$defs/node"
           }
         }
+      }
+    },
+    "coreIdeas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proposed"],
+      "properties": {
+        "proposed": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/idea" } },
+        "confirmed": { "type": "boolean" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/idea" } }
+      },
+      "dependentRequired": { "confirmed": ["items"], "items": ["confirmed"] }
+    },
+    "idea": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "reason", "sources"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" },
+        "title": { "type": "string", "pattern": "\\S", "maxLength": 2000 },
+        "reason": { "type": "string", "maxLength": 4000 },
+        "sources": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
       }
     },
     "reply": {

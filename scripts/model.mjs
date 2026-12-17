@@ -1,6 +1,8 @@
 import {
   canRephrase,
+  decisionStates,
   effectiveFollowups,
+  supersededBy,
   isUnclear,
   replacedQuestionIds,
   selectionValid
@@ -58,6 +60,45 @@ export function validateAnswer(node, answer, modern = true) {
         : 'text answer must not be blank'
   );
 }
+// Only the final browser save can add the user's list to the original proposal.
+function validateIdeas(tree) {
+  const core = tree.core_ideas;
+  const active = tree.status === 'active';
+  requireValue(!active || keys(core, ['proposed']), '访谈冻结后才能写入最终核心想法');
+  requireValue(keys(core, ['proposed', 'confirmed', 'items']) &&
+    Array.isArray(core.proposed) && core.proposed.length <= 5, '核心想法最多归纳五条');
+  const states = decisionStates(tree.nodes);
+  const refined = supersededBy(tree.nodes);
+  const original = new Map();
+  function check(item) {
+    requireValue(keys(item, ['id', 'title', 'reason', 'sources']) &&
+      typeof item.id === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(item.id) &&
+      nonempty(item.title) && item.title.length <= 2000 &&
+      typeof item.reason === 'string' && item.reason.length <= 4000 &&
+      Array.isArray(item.sources) && unique(item.sources), '请检查核心想法的编号、内容和出处');
+  }
+  for (const idea of core.proposed) {
+    check(idea);
+    requireValue(!original.has(idea.id) && !idea.id.startsWith('user-') && nonempty(idea.reason) &&
+      idea.sources.length && idea.sources.every(id => states.get(id) === 'confirmed' &&
+        (!refined.has(id) || refined.get(id).every(n => idea.sources.includes(n.id)))),
+      '核心想法需要唯一编号、理由和仍有效的已确认回答');
+    original.set(idea.id, idea);
+  }
+  if (active) return;
+  requireValue(typeof core.confirmed === 'boolean' && Array.isArray(core.items) &&
+    (core.confirmed ? core.proposed.length > 0 : !core.items.length), '核心想法未确认');
+  const seen = new Set();
+  for (const item of core.items) {
+    check(item);
+    const base = original.get(item.id);
+    requireValue(!seen.has(item.id) && (base
+      ? JSON.stringify(base.sources) === JSON.stringify(item.sources)
+      : item.id.startsWith('user-') && item.sources.length === 0), '核心想法来源不匹配');
+    seen.add(item.id);
+  }
+}
+
 export function validateTree(tree) {
   requireValue(
     [1, 2].includes(tree?.schema_version) && nonempty(tree.session_id) && nonempty(tree.topic),
@@ -71,7 +112,8 @@ export function validateTree(tree) {
       'revision',
       'current_round',
       'status',
-      'nodes'
+      'nodes',
+      ...(tree.schema_version === 2 ? ['core_ideas'] : [])
     ]),
     'unknown tree field'
   );
@@ -235,13 +277,17 @@ export function validateTree(tree) {
     tree.nodes.some(n => n.round === tree.current_round),
     'current round has no nodes'
   );
+  if (tree.core_ideas !== undefined) validateIdeas(tree);
   return tree;
 }
 function prepare(tree, revision) {
   assertWritable(tree);
   requireValue(tree.status === 'active', 'session already complete', 409);
   requireValue(revision === tree.revision, 'revision changed; reload state and try again', 409);
-  return structuredClone(tree);
+  const next = structuredClone(tree);
+  // A change to the interview withdraws the offer.
+  delete next.core_ideas;
+  return next;
 }
 function ready(tree, node) {
   requireValue(Array.isArray(node.depends_on), 'depends_on must be an array');
@@ -385,6 +431,7 @@ export function publishRound(tree, body) {
   requireValue(Array.isArray(body.nodes), 'nodes must be an array');
   requireValue(body.nodes.length > 0, 'round needs at least one node');
   const candidates = structuredClone(body.nodes);
+  const states = decisionStates(tree.nodes);
   for (const n of candidates) {
     requireValue(n && typeof n === 'object' && !Array.isArray(n), 'new question must be an object');
     const label = nonempty(n.id) ? `new question ${n.id}` : 'new question without an id';
@@ -412,6 +459,16 @@ export function publishRound(tree, body) {
       );
     }
     ready(tree, n);
+    // Old rounds must remain editable. Gate only new dependencies, not the
+    // explanation of a question the user could not answer.
+    for (const id of n.depends_on) {
+      requireValue(id === n.rephrases || states.get(id) === 'confirmed',
+        `${label}: ${id} is ${states.get(id)}; defer this branch or link a rephrase`, 409);
+    }
+    for (const id of n.recommendation?.source_ids ?? []) {
+      requireValue(!states.has(id) || states.get(id) === 'confirmed',
+        `${label}: ${id} cannot justify a recommendation until confirmed`, 409);
+    }
   }
   bindRecommendations(next, candidates);
   next.nodes.push(...candidates);
@@ -423,6 +480,12 @@ export function publishRound(tree, body) {
 export function finish(tree, body) {
   const next = prepare(tree, body.expected_revision);
   next.status = 'complete';
+  if (tree.core_ideas || !tree.nodes.some(n => n.id === 'core-ideas')) {
+    const confirmed = body.confirm_ideas === true;
+    requireValue(confirmed || body.items === undefined, '请明确确认核心想法');
+    next.core_ideas = { proposed: tree.core_ideas?.proposed ?? [], confirmed, items: confirmed ? body.items : [] };
+    validateIdeas(next);
+  }
   next.revision++;
   return next;
 }

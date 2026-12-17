@@ -802,6 +802,24 @@ test('only short checks clear silence; heartbeat expiry logs remain truthful wit
  }finally{Date.now=original;}
 });
 
+test('targeted reads use only the thinking window and do not run commands', async t => {
+  const s = await service(t);
+  const probe = { ...opts(s), fact: 'package.json', lines: '1:2' };
+  await assert.rejects(timedCodeRead(probe), /targeted/);
+  await submit(s);
+  const before = readFileSync(s.file);
+  await assert.rejects(timedCodeRead(probe, process.execPath), /--fact/);
+  await assert.rejects(timedCodeRead({ ...probe, fact: '../package.json' }), /project-relative/);
+  assert.equal(await timedCodeRead(probe), 0);
+  const entries = logs(s).filter(e => e.event.startsWith('code_read_'));
+  assert.deepEqual(entries.map(e => e.mode), ['fact', 'fact', 'fact', 'fact']);
+  assert.equal(entries[2].operation_id, entries[3].operation_id);
+  assert.equal(entries[3].exit_code, 0);
+  assert.deepEqual(readFileSync(s.file), before);
+  await control(s, 'offer');
+  await assert.rejects(timedCodeRead(probe), /targeted/);
+});
+
 test('timed code reads are accepted only in final-round answer window, and success/failure get paired timing',async t=>{
  const s=await service(t),bytes=readFileSync(s.file);
  await assert.rejects(timedCodeRead(opts(s),process.execPath,['-e','process.exit(0)']),/final-round/);

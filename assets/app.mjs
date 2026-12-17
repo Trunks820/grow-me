@@ -1,4 +1,5 @@
 import { createDecisionTree } from './tree.mjs';
+import { createIdeaSheet } from './ideas.mjs';
 import { chapters, displayAnswer } from './topics.mjs';
 import { publicError, assistantConnection } from './presentation.mjs';
 import {
@@ -407,10 +408,13 @@ function button(label, action, primary = false) {
   b.addEventListener('click', action);
   return b;
 }
-function docAction(action) {
+const ideaSheet = createIdeaSheet({ el, button });
+let shownOffer = null;
+function docAction(action, detail = {}) {
   return act(async () => {
     await post('/document/control', {
       action,
+      ...detail,
       expected_revision: state.revision,
       job_id: documentState.job_id
     });
@@ -1011,6 +1015,9 @@ function renderWaiting() {
     card.append(late);
   }
   if (saveOffered()) {
+    const hasIdeas = !planRequested && state.core_ideas?.proposed?.length;
+    const openIdeas = () => ideaSheet.open(state, detail => docAction('save', detail),
+      !gapCheck ? () => gapAction('start') : null);
     const outcome = {
       clear: '查漏结束，没有需要补问的决定',
       asked: '本次补问已结束',
@@ -1022,8 +1029,13 @@ function renderWaiting() {
       el('p', outcome || '访谈可保存', 'k'),
       el('h2', '这一棵树，可以结果了。', 'q'),
       el('p', '保存后这次访谈只读，接下来生成方案、开发清单与验收标准。', 'w'),
-      button('保存并生成任务文档', () => docAction('save'), true)
+      hasIdeas ? button('确认核心想法', openIdeas, true) :
+        button('保存并生成任务文档', () => docAction('save'), true)
     );
+    if (hasIdeas && !dialog.open && !picker.open && shownOffer !== state.revision) {
+      shownOffer = state.revision;
+      openIdeas();
+    }
     if (!planRequested && !gapCheck) {
       const check = button('AI 查漏一次', () => gapAction('start'));
       check.title = '请另一位 AI 检查已提交的回答，最多补问一轮';
@@ -1198,6 +1210,7 @@ function render() {
       previousDisplay = assistantDisplay,
       header = reminderButton.closest('header');
     assistantDisplay = assistantStatus();
+    ideaSheet.sync(state, saveOffered() && !stopped);
     header.querySelector('#heartbeat-work')?.remove();
     reminderButton.classList.toggle('needs-attention', assistantDisplay === 'paused');
     card.replaceChildren();
@@ -1277,6 +1290,7 @@ function render() {
             ? 'questions'
             : 'waiting';
     updateTree();
+    if (document.querySelector('#ideas-sheet').open) ideaSheet.highlight();
     updatePresence(previousDisplay);
     if (dialog.open) {
       if (noteMode === 'plan') {
@@ -1488,6 +1502,7 @@ function renderNote() {
   body.replaceChildren();
   actions.replaceChildren();
   const heading = el('h2', n.question);
+  dialog.toggleAttribute('data-long', n.question.length > 32 || n.options.some(o => o.label.length > 28));
   heading.id = 'node-question';
   heading.tabIndex = -1;
   body.append(heading);
@@ -1738,7 +1753,7 @@ function bubblePlace(bud, frame, mochi, size) {
   for (const edge of edges) {
     const room = edge.side === -1 ? edge.x - left : right - edge.x,
       width = Math.min(ideal, Math.floor(room));
-    if (width < Math.min(212, ideal)) continue;
+    if (width < Math.min(dialog.hasAttribute('data-long') ? 352 : 212, ideal)) continue;
     let full = fullIdeal;
     if (width !== ideal) {
       dialog.style.setProperty('--bubble-width', width + 'px');
@@ -1787,8 +1802,12 @@ function positionNote(force = false) {
     return;
   }
 
-  const mobile = sheetLayout.matches;
-  if (mobile) dialog.dataset.placement = 'sheet';
+  // A bottom sheet on a short, wide screen can leave room for just the question title.
+  const split = innerWidth >= 540 && innerWidth <= 960 && vh <= 520 &&
+    dialog.hasAttribute('data-long') && ['edit', 'read'].includes(noteMode) &&
+    card.dataset.scene === 'questions';
+  const mobile = split || sheetLayout.matches;
+  if (mobile) dialog.dataset.placement = split ? 'split' : 'sheet';
   const bud = noteId ? visibleBud(noteId) : null;
   if (!mobile) dialog.dataset.placement = bud ? 'bubble' : 'panel';
   mascot.toggleAttribute('hidden', !bud);
@@ -1982,7 +2001,7 @@ window.addEventListener('beforeunload', event => {
   }
 });
 document.addEventListener('keydown', event => {
-  if (picker.open) return;
+  if (picker.open || document.querySelector('#ideas-sheet').open) return;
   if (!state || busy || stopped || event.defaultPrevented || event.isComposing) return;
   if (event.key === 'Escape') {
     // A held key must not skip Mochi's reply and then cancel the countdown it started.
@@ -2146,6 +2165,7 @@ async function refresh(force = false) {
     advice = adviceResponse ? await adviceResponse.json() : null;
   if (stopped) return;
   if (state && next.session_id !== state.session_id) {
+    ideaSheet.sync(state, false);
     if (picker.open) picker.close();
     stopped = true;
     closeEventStream();

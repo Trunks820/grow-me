@@ -33,7 +33,7 @@ const relations = [
 const decisionFields = new Set(['question', 'choice', 'answer', 'followup']);
 // One line of the core ideas' change record: what it said, what it says now, and why.
 const ideaChangeFields = new Set(['from', 'to', 'why']);
-export const CORE_IDEAS_MIN = 3;
+export const CORE_IDEAS_MIN = 1;
 export const CORE_IDEAS_MAX = 5;
 // What a criterion hands over as proof, written in its 「应该看到」 cell.
 export const evidenceTypes = ['output', 'screenshot', 'log', 'file'];
@@ -409,8 +409,8 @@ export function validateTask(
       errors.push(`${id}: missing or changed frozen question`);
   }
   const coreIdeas = readCoreIdeas(entries, errors);
-  if (handoff && !coreIdeas)
-    warnings.push(`没有核心想法：设计方案开头可以写 ${CORE_IDEAS_MIN}–${CORE_IDEAS_MAX} 条（见写作指引），loop 会把它们带进每个包的任务书`);
+  if (handoff && !coreIdeas && !expectedDecisions)
+    warnings.push('没有核心想法：设计方案开头可以写 3–5 条（见写作指引），loop 会把它们带进每个包的任务书');
   const packs =
     handoff && !errors.length ? manifestPacks(work, questions, decisions, index, errors) : null;
   return {
@@ -427,19 +427,19 @@ export function validateTask(
   };
 }
 
-// The 3–5 things that matter most, each traced to confirmed answers, plus how they changed.
+// AI proposes at most five. People can remove any of them or add their own words.
 function readCoreIdeas(entries, errors) {
   const ideas = entries.filter(entry => kind(entry) === 'idea');
   const changes = entries.filter(entry => kind(entry) === 'idea-change');
   const cards = entries.filter(entry => kind(entry) === 'ideas');
   if (!ideas.length && !changes.length && !cards.length) return null;
   if (cards.length > 1) errors.push('核心想法只能有一张卡片（data-kind="ideas"）');
-  if (ideas.length < CORE_IDEAS_MIN || ideas.length > CORE_IDEAS_MAX)
+  if (!ideas.length || ideas.filter(i => i['data-origin'] !== 'user').length > CORE_IDEAS_MAX)
     errors.push(`核心想法要 ${CORE_IDEAS_MIN}–${CORE_IDEAS_MAX} 条，现在是 ${ideas.length} 条`);
   for (const idea of ideas) {
     const name = entryId(idea) || '(missing id)';
     if (!text(idea, 'body')) errors.push(`${name}: 核心想法是空的`);
-    if (!refs(idea, 'sources').length)
+    if (!refs(idea, 'sources').length && idea['data-origin'] !== 'user')
       errors.push(`${name} 没写出自哪几题：加 data-sources，写上页面里已定回答的编号`);
   }
   for (const change of changes) {
@@ -448,7 +448,7 @@ function readCoreIdeas(entries, errors) {
       errors.push(`${name}: 核心想法的改动要写清原来、现在和为什么改`);
   }
   return {
-    confirmed: cards[0]?.['data-confirmed'] !== 'false',
+    confirmed: cards[0]?.['data-confirmed'] === 'true',
     items: ideas.map(idea => ({ id: entryId(idea), text: text(idea, 'body'), sources: refs(idea, 'sources') })),
     changes: changes.map(change => ({
       id: entryId(change),
@@ -495,6 +495,8 @@ options:
     return;
   }
   const report = validateTask(html, { handoff, expectedQuestions });
+  // The standalone command can be piped to the delivery tool without the composer.
+  if (report.core_ideas?.confirmed === false) delete report.core_ideas;
   writeTaskLine(process.stdout, JSON.stringify(report, null, 2));
   process.exitCode = report.valid ? 0 : 1;
 }

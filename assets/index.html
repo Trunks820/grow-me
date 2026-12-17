@@ -75,6 +75,23 @@
 <section id="card" aria-live="polite"><h2 class="q">正在读取需求树…</h2><p class="growth-status">生长中</p><p class="w">正在连接本机服务，将自动重连。</p></section>
 </section>
 </main>
+<dialog id="ideas-sheet" aria-labelledby="ideas-heading">
+  <div class="ideas-top">
+    <img src="/mascot-bloom.svg" width="54" height="54" alt="">
+    <div><h2 id="ideas-heading" tabindex="-1" autofocus>这些是你最想保留的吗？</h2>
+      <p class="ideas-hint" role="status"></p></div>
+    <button class="ideas-close" aria-label="回到树上" title="回到树上">×</button>
+  </div>
+  <div class="ideas-scroll">
+    <ol aria-label="核心想法"></ol>
+    <button class="idea-add">＋ 还有想补充的</button>
+  </div>
+  <footer>
+    <button class="idea-check">AI 查漏一次</button>
+    <button class="idea-skip" title="仅依据已提交的回答生成方案，不采用面板中的修改">不确认，先出方案</button>
+    <button class="primary idea-confirm">全部确认并保存</button>
+  </footer>
+</dialog>
 <p id="message" role="status" aria-live="polite"></p>
 <noscript>答题需要启用 JavaScript；答案保存在本机 tree.json。</noscript>
 <script type="module" src="/app.mjs"></script></body></html>
