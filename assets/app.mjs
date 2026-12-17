@@ -890,12 +890,12 @@ function showPicker() {
   picker.replaceChildren(title);
   if (!host) {
     picker.append(el('p', '无法自动识别。确认后会排除当前助手，再查找本机的其他 AI。'));
-    for (const [tool, name] of Object.entries(toolNames))
-      picker.append(button(name, () => reviewAction('host', { host: tool })));
+    for (const tool of [...Object.keys(toolNames), ...(reviewer.discovered || [])])
+      picker.append(button(toolNames[tool] ?? tool, () => reviewAction('host', { host: tool })));
   } else {
-    picker.append(el('p', '已排除当前助手 ' + toolNames[host] + '。只查一次，最多补问三题。'));
+    picker.append(el('p', '已排除当前助手 ' + (toolNames[host] ?? host) + '。只查一次，最多补问三题。'));
     if (reviewer.explicitHost)
-      picker.append(button('当前助手不是 ' + toolNames[host] + '？改选', () => reviewAction('rehost')));
+      picker.append(button('当前助手不是 ' + (toolNames[host] ?? host) + '？改选', () => reviewAction('rehost')));
     if (invalidated) picker.append(el('p', '原选择已失效，请重新选择。', 'review-warning'));
     const canChoose = options.some(o => o.ready);
     const form = el('form'), submit = el('button', '确认并查漏', 'primary');
@@ -940,7 +940,10 @@ function showPicker() {
         typed.value = '';
         update();
       });
-      label.append(radio, el('span', toolNames[option.tool]), el('small',
+      label.append(radio, el('span', toolNames[option.tool] ?? option.tool), el('small',
+        option.detection === 'acp' ? 'ACP 配置 · 未验证只读' :
+        option.detection === 'package' ? '本机安装包 · 未验证只读' :
+        option.detection === 'name' ? '名称匹配 · 未确认身份' :
         option.detection === 'desktop' ? '仅发现桌面应用 · 不能查漏' :
         option.detection ? '仅发现命令 · 不能查漏' :
         option.ready ? '已登录 · 支持只读' : option.readOnly ? '登录未确认' : '只读适配未就绪'));

@@ -3,7 +3,7 @@ import { InputError } from './model.mjs';
 import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
 import { DEFAULT_MODEL } from '../vendor/grow-loop/src/adapters/base.mjs';
 
-import { agents, canCheckGaps } from '../assets/agent-catalog.mjs';
+import { agents, canCheckGaps, discoveryKinds, isDiscoveryId } from '../assets/agent-catalog.mjs';
 const tools = agents.filter(a => a.kind).map(a => a.tool);
 const hosts = agents.map(a => a.tool);
 const validModel = label => typeof label === 'string' &&
@@ -38,7 +38,7 @@ export function changeReviewer(current, data, fromHost) {
       return { ...next, stage: 'discover' };
     }
     if (data.action === 'host') {
-      check(stage === 'pick' && !host && hosts.includes(data.host));
+      check(stage === 'pick' && !host && (hosts.includes(data.host) || current.discovered?.includes(data.host)));
       return { ...next, stage: 'discover', explicitHost: data.host };
     }
     check(data.action === 'choose' && stage === 'pick' && host && data.tool !== host);
@@ -54,18 +54,25 @@ export function changeReviewer(current, data, fromHost) {
   }
   if (data.action === 'catalog') {
     check(['discover', 'chosen', 'ready'].includes(stage));
-    check((data.host === null || hosts.includes(data.host)) && Array.isArray(data.options) &&
+    const discovered = [...new Set((Array.isArray(data.discovered) ? data.discovered : [])
+      .filter(id => isDiscoveryId(id) && !hosts.includes(id) && defaultRedactor.redactString(id) === id))].slice(0, 48);
+    check((data.host === null || hosts.includes(data.host) || discovered.includes(data.host)) && Array.isArray(data.options) &&
       (!data.hostModel || validModel(data.hostModel)));
-    const options = tools.filter(tool => tool !== data.host).flatMap(tool => {
+    const options = [...tools, ...discovered].filter(tool => tool !== data.host).flatMap(tool => {
       const o = data.options.find(entry => entry?.tool === tool);
       if (!o || !data.host) return [];
+      if (discovered.includes(tool)) {
+        // Untrusted local metadata is for display only, even if it claims a login or a model.
+        if (!discoveryKinds.includes(o.detection)) return [];
+        return [{ tool, detection: o.detection, readOnly: false, ready: false, models: [] }];
+      }
       const detection = ['desktop', 'alias', 'path'].includes(o.detection) ? o.detection : undefined;
       const readOnly = !detection && canCheckGaps(tool) && o.readOnly === true;
       // A menu for the picker, never proof that the account can use a model.
       const models = Array.isArray(o.models) ? o.models.filter(validModel).slice(0, 20) : [];
       return [{ tool, ...(detection && { detection }), readOnly, ready: readOnly && o.authorized === true, models }];
     });
-    return { ...next, stage: 'pick', host: data.host, hostModel: data.hostModel, options, explicitHost: current.explicitHost,
+    return { ...next, stage: 'pick', host: data.host, hostModel: data.hostModel, options, discovered, explicitHost: current.explicitHost,
       invalidated: stage !== 'discover' };
   }
   if (data.action === 'ready') {

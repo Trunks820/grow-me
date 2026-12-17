@@ -4,7 +4,7 @@
 
 把逐轮澄清搬到本机网页：小精灵「圆麻薯」停在一颗芽旁边问你一个问题，你答完，芽开成花，它接一句话；一轮答完，它提着篮子把答案送给 AI；追问沿着依赖长出新枝。保存后，每个话题结成一颗果子，点开就是方案里对应的一章。
 
-**v0.3.4 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
+**v0.4.0 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
 
 [下载独立版 ZIP](https://github.com/Trunks820/grow-me/archive/refs/heads/main.zip) · [新版发布记录](https://github.com/Trunks820/grow/releases) · [旧版存档](https://github.com/Trunks820/grow-me/releases)
 
@@ -52,7 +52,9 @@ macOS / Linux 把路径换成 `$HOME/.agents/skills/grow-me` 或 `$HOME/.claude/
 
 本包自带 Grow 的本机探测模块，不用安装 Loop 或额外审查 Skill。当前支持已登录的 Claude Code 和 Codex 只读审查。其他工具可能显示为未就绪。换工具不一定换模型。没有合适选项时，可以重新检测或跳过。勾选「本次需求后续审查沿用此选择」会在完成查漏后把偏好带入本次交接清单，使用前仍会复核。[查漏与交接规则](references/gap-check.md)
 
-可识别 PATH 上的 Kimi、ZCode、Gemini CLI 和 OpenCode，也会检查已登记的命令别名。Windows 和 macOS 还会检查 Kimi、ZCode、OpenCode 的部分常见安装目录。自定义安装位置可能无法发现。这些记录仅展示安装线索，不启动应用、不读取聊天记录，也不自动获得审查资格。
+内置目录之外的工具也能被发现。重新检测会查找本机 JetBrains、Zed 的 ACP 命令、全局 npm 包的 Agent 声明和部分具有明显特征的程序名。在 Windows 和 macOS 上还会检查常见的桌面应用位置。只读本机元数据，检测过程中不会自动安装或运行新发现的程序。只有名称匹配时可能误报。找不到安装信息、使用通用启动器或命令名没有特征时也可能漏报。
+
+页面会把新发现的工具标注为未验证。如果正在使用的助手也在其中，可以选它作为当前宿主。查漏仍需另选具备只读适配的工具。
 
 ### AI 停了怎么办
 

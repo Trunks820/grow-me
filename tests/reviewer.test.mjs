@@ -22,6 +22,15 @@ test('re-detecting tools keeps the assistant the user confirmed, and rehost asks
 });
 
 test('the catalog carries each reviewer its model menu, and only valid names', () => {
+  const external = host({ stage: 'discover', ticket: 't' }, {
+    action: 'catalog', host: 'cursor', discovered: ['unknown-acp', 'unknown-acp', '../invalid'],
+    options: [{ tool: 'unknown-acp', detection: 'package', readOnly: true, authorized: true }]
+  });
+  assert.deepEqual(external.discovered, ['unknown-acp']);
+  assert.equal(external.options[0].ready, false);
+  assert.throws(() => browser({ ...external, ticket: 't' }, {
+    action: 'choose', tool: 'unknown-acp', model: ''
+  }), /已登录/);
   const listed = host({ stage: 'discover', ticket: 't' }, {
     action: 'catalog', host: 'cursor', options: [
       { tool: 'codex', readOnly: true, authorized: true, models: ['gpt-6.3-astra', 'two words', 'gpt-6.2-sol'] },

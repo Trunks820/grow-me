@@ -30,6 +30,8 @@ async function catalog(ctx, choice) {
   const report = await probeLocalReview({ host: choice.explicitHost, hostModel });
   return update(ctx, choice, 'catalog', {
     host: report.host.tool, hostModel,
+    discovered: report.tools.filter(t => t.adapter === null && t.found &&
+      [null, 'host_unknown', 'current_host'].includes(t.excluded)).map(t => t.tool),
     options: report.tools.filter(t => !t.excluded).map(t => ({
       tool: t.tool, readOnly: t.adapter_read_only, authorized: t.auth_status === 'verified_by_cli',
       models: t.models, detection: t.detection_only

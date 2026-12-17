@@ -1,9 +1,10 @@
 {
-  "src/catalog.mjs": "f0a0d6204cd7cdb03340f7ae2cb6a7ff73787d6aad3044ec973b55dbeb4b6232",
+  "src/catalog.mjs": "47f7910b2bc1633730e3d17594b61840afea0d0b92a6e2ab1070cc72f79bf4fc",
   "src/cli.mjs": "a63188492f843adc0e20066825e2ffcb3168f6ffaf5f283229ba0b512e1df71e",
-  "src/host.mjs": "2b7e62a791e28fd608b57d6cf757cfd359a14e9c76cdc182f62d1ac838b6b0bb",
+  "src/discovery.mjs": "ee855cbd255971d47098ce575cb4efce7b1adb5ed965ca53028b6adc9126b695",
+  "src/host.mjs": "88097c41896cdf2323063ceb7be3c52107f6025e423165c5da73c6f61bb66536",
   "src/io.mjs": "badd4f4a2d44b80a52367bd03484c3f1428c3b43e9332dfcc9f17ea100fdfc98",
-  "src/local-probe.mjs": "8afe9368b78e5917d4cc7de9aace4f029744a8b0bc47f53254913f854811df57",
+  "src/local-probe.mjs": "e9dd1e007b55ca186e9fb678fb8156d1b7f5ce47e26d495a81aa344f90ed73f2",
   "src/redact.mjs": "c5179c1b94c6f84b10816ded01f3e89ed48bf0f282d4bb430f693feb254714ae",
   "src/reviewer.mjs": "d50255bf3cd0effae035c2d6cee2a2b5721aecb9bf293fbb2031509d6fc2a1ea",
   "src/adapters/base.mjs": "9eb94dd85c665e4fb7344b483c27a2fa1ec720116502da811e998d9447e4a7a5",
