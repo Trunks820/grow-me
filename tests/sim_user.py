@@ -448,6 +448,10 @@ class SimUser:
     async def wait_in_browser(self):
         page = self.page
         save = self.button('保存并生成任务文档')
+        # An offer that carries core ideas opens a confirmation panel in place of the save button.
+        # Closing the panel leaves a button that reopens it.
+        ideas = self.button('确认核心想法')
+        confirm = self.button('全部确认并保存')
         full = page.get_by_role('link', name='打开完整方案', exact=True)
         while True:
             await self.collect_pauses()
@@ -455,19 +459,28 @@ class SimUser:
             require(not self.identity_changed, '该地址已切换至另一访谈。')
             if tree and await page.locator('#meta').get_attribute('data-revision') == str(tree['revision']):
                 require(tree['schema_version'] == 2, '模拟用户需要可答题的 v2 访谈。')
-                if self.save_revision is None and await save.is_visible():
+                if self.save_revision is None and (
+                        await save.is_visible() or await confirm.is_visible() or await ideas.is_visible()):
                     self.step = '保存并生成任务文档'
                     if self.submissions:
                         self.submissions[-1]['save_button_visible_at'] = epoch_ms()
+                    trigger = save
+                    if not await save.is_visible():
+                        # Confirm the proposed core ideas as they are, then save from the panel.
+                        self.step = '确认核心想法并保存'
+                        if not await confirm.is_visible():
+                            await ideas.click()
+                        trigger = confirm
                     async with page.expect_response(
                         lambda response: urlsplit(response.url).path == '/document/control'
                         and response.request.method == 'POST'
                     ) as response_info:
-                        await save.click()
+                        await trigger.click()
                     response = await response_info.value
                     require(response.ok, '页面保存请求未成功。')
                     self.save_revision = tree['revision'] + 1
                     self.report['save_receipt_observed_at'] = epoch_ms()
+                    self.report['core_ideas_confirmed'] = trigger is not save
                     self.step = '等待完整任务文档'
                 elif tree['status'] == 'complete' and self.save_revision is not None:
                     if self.document and self.document['phase'] == 'ready' and await full.is_visible():
