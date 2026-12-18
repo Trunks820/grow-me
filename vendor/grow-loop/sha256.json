@@ -5,7 +5,7 @@
   "src/cli.mjs": "a63188492f843adc0e20066825e2ffcb3168f6ffaf5f283229ba0b512e1df71e",
   "src/discovery.mjs": "551bba044582c50372a11e4103cd6e1ec5e27df08e535e90ce87ad8176f9c9b8",
   "src/text-drivers.mjs": "241aecce7ab039081309be6332a858d17a18ad45abf9fd0c8b77d327bd2ac5cd",
-  "src/run-agent.mjs": "3ab9312dbc19aa892ec48739a1960e8370865a21da99d0ecfaaef0a7349701f0",
+  "src/run-agent.mjs": "03ff132c590302ae7e2e3b3417b01a113e9166255a41d939fab732d3de59950c",
   "src/agents.mjs": "b0b7b002b105bbe9681901b7ce620d051f0840fbfa579f0f3b7d6843545989fe",
   "src/host.mjs": "0fdf7c988be9736b3c7743f4bedf0b1b9889b23950bc94450927e7d243b89986",
   "src/io.mjs": "badd4f4a2d44b80a52367bd03484c3f1428c3b43e9332dfcc9f17ea100fdfc98",
