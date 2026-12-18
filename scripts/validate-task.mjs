@@ -285,12 +285,16 @@ export function validateTask(
     expectedDecisions = null,
     requiredDecisionIds = null,
     requiredSourceNodes = null,
-    decisionsOnly = false
+    decisionsOnly = false,
+    userWords = []
   } = {}
 ) {
   const { entries, ids, anchors, revisions, sourceNodes } = readRecord(html);
   const errors = [];
   const warnings = [];
+  // Longest first, so a label inside a longer answer is not cut in half.
+  const userPhrases = [...new Set(userWords.map(normalizeTaskSpace).filter(phrase => phrase.length > 1))]
+    .sort((a, b) => b.length - a.length);
   if (!decisionsOnly) {
     for (const [name, count] of ids) {
       if (count !== 1) errors.push('Duplicate ID: ' + name);
@@ -335,7 +339,9 @@ export function validateTask(
             errors.push(`${name} 的证据标记是空的：写上拿什么当证据，比如「证据：命令输出」`);
           if (cell !== null && cell !== 3) errors.push(`${name} 的证据标记要放在「应该看到」那一格`);
         }
-        const plain = text(entry, 'body').replace(quoted, ' ');
+        // Quoted text and the user's own choices and words are not the writer's vague wording.
+        let plain = text(entry, 'body').replace(quoted, ' ');
+        for (const phrase of userPhrases) plain = plain.replaceAll(phrase, ' ');
         for (const word of vagueWords.filter(word => plain.includes(word)))
           warnings.push(`${name} 用了「${word}」：换成看得见的结果，比如具体的文字、数字或状态`);
       }

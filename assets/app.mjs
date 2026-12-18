@@ -1146,12 +1146,12 @@ function renderDocument() {
     const stage =
       {
         queued: '等待当前对话接手',
-        drafting: '正在整理三个视图',
+        drafting: '正在写方案',
         design: '正在整理设计方案',
         plan: '正在整理开发清单',
         acceptance: '正在整理验收标准',
         checking: '正在校验章节、引用和来源'
-      }[documentState.stage] ?? '正在整理三个视图';
+      }[documentState.stage] ?? '正在写方案';
     const done = documentState.chapters?.filter(c => c.status === 'ready').length ?? 0;
     waitingHeader('正在生成任务文档…', '生长中 · ' + stage);
     card.append(

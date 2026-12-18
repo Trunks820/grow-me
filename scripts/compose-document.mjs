@@ -26,6 +26,20 @@ const questionId = id =>
   /^[a-z\d_-]+$/i.test(id) ? 'deferred-' + id : 'deferred~' + chapterAnchor(id);
 // Confirmed answers as the chapter transcript shows them, keyed by their decision ID.
 const frozenDecisions = tree => expectedDecisionsForTree(tree);
+// The user's chosen labels and own words. A feeling word inside them is the user's, not a vague criterion.
+export const userWords = tree =>
+  (tree?.nodes ?? []).flatMap(node => node.answer ? [
+    ...(node.answer.option_ids ?? []).map(id => node.options?.find(option => option.id === id)?.label),
+    node.answer.text
+  ] : []).filter(text => typeof text === 'string' && text.trim().length > 1);
+// Dates on the page follow the clock of the machine that wrote the plan, with its UTC offset.
+export function localStamp(date) {
+  const pad = n => String(n).padStart(2, '0');
+  const offset = -date.getTimezoneOffset();
+  const zone = (offset < 0 ? '-' : '+') + pad(Math.trunc(Math.abs(offset) / 60)) + ':' + pad(Math.abs(offset) % 60);
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return { day, text: `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}（UTC${zone}）` };
+}
 const questionOrigins = { user: '你提的', suggestion: 'AI 的建议', deferred: '待定的题' };
 
 function pendingQuestions(status, chapterParts, tree, design) {
@@ -154,11 +168,13 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   const numberIndex = definitions.filter(entry => entry.id && /^(?:R|AC|W)\d+$/.test(entry.id))
     .map(({ id, name }) => `<li><code>${escape(id)}</code> <a href="#${escape(id)}">${escape(name || '查看定义')}</a></li>`)
     .join('\n');
-  const generatedAt = new Date(status.started_at ?? Date.now()).toISOString();
+  const started = new Date(status.started_at ?? Date.now());
+  const generatedAt = started.toISOString();
+  const local = localStamp(started);
   const values = {
     TITLE: escape(design?.title ?? tree?.topic ?? '需求梳理记录'),
     REVISION: 'source-' + status.source.revision,
-    UPDATED: escape(design?.updated ?? generatedAt.slice(0, 10)),
+    UPDATED: escape(design?.updated ?? local.day),
     SUMMARY: escape(
       design?.summary ??
         (preview ? '正在生成；已完成章节可以先阅读。' : '本次访谈的回答与方案记录。')
@@ -176,6 +192,7 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
     SESSION: escape(status.source.session_id),
     VERSION: escape(status.source.revision),
     GENERATED: generatedAt,
+    GENERATEDTEXT: local.text,
     NUMBERS: numberIndex ? `<ul class="number-index">${numberIndex}</ul>` : '<p>目前没有编号。</p>'
   };
   let html = readFileSync(new URL('../assets/writer-shell.html', import.meta.url), 'utf8').replace(
@@ -215,6 +232,7 @@ function validateHandoff(file, tree, jobId) {
     handoff: true,
     expectedQuestions,
     expectedDecisions,
+    userWords: userWords(tree),
     requiredDecisionIds: hasDecisionContract ? new Set(expectedDecisions.keys()) : new Set(),
     requiredSourceNodes: hasDecisionContract ? expectedSourceNodesForTree(tree) : null
   });

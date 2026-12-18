@@ -1,6 +1,6 @@
 # Built-in writer guide
 
-Use this guide for grow-me's three-view format. If `project-requirement-writer` is installed, use its writing guidance and retain any existing task page.
+Use this guide for grow-me's three-view format. If the optional `project-requirement-writer` is installed, borrow its writing guidance; this guide's format and grow-me's shell and checks still decide. Retain any existing task page.
 
 ## Write from confirmed decisions
 
@@ -95,8 +95,8 @@ List the confirmed interview answers each work item relies on in `data-decisions
 验收是交给开发和审查的合同：另一个 AI 只拿到这一行和项目的说明书，就能照着做完并交回证据，不用回头问人「怎么启动、点哪里」。
 
 - **一行只验一件事。** 一格里出现「依次办」「再试一次」或用顿号串了几件事，就拆成几行，各有自己的编号。
-- **「怎么做」写成步骤。** 从哪里开始（怎么启动、打开哪个地址、用什么账号或数据），然后点哪里、运行什么，按顺序写。启动和测试的命令照抄项目说明书：仓库根目录的 `VERIFY.md`，没有就看 `AGENTS.md` 或 `README` 里的启动和测试命令。都找不到时不要自己编，在「还没定的」里写一条「缺怎么跑起来的说明」。命令和长路径收进这一格的 `<details><summary>命令</summary><pre>…</pre></details>`。
-- **「应该看到」写看得见的结果。** 具体的文字、数字、状态，或文件里的哪几行。不写感觉词：顺利、流畅、顺畅、清楚、准确、完整、正常、合理、友好、及时。引号里的原文（比如按钮名「完整方案」）不算。定稿检查遇到感觉词会提醒，不拦。
+- **「怎么做」写成步骤。** 从哪里开始（怎么启动、打开哪个地址、用什么账号或数据），然后点哪里、运行什么，按顺序写。启动和测试的命令照抄项目说明书：仓库根目录的 `VERIFY.md`，没有就看 `AGENTS.md` 或 `README` 里的启动和测试命令。保存前没记下这些命令的，保存后可以直接读这几个说明文件，但不读代码。都找不到时不要自己编，在「还没定的」里写一条「缺怎么跑起来的说明」。命令和长路径收进这一格的 `<details><summary>命令</summary><pre>…</pre></details>`。
+- **「应该看到」写看得见的结果。** 具体的文字、数字、状态，或文件里的哪几行。不写感觉词：顺利、流畅、顺畅、清楚、准确、完整、正常、合理、友好、及时。引号里的原文（比如按钮名「完整方案」）和用户选过的选项、写过的原话不算，不用为了消掉提醒改用户的说法。定稿检查遇到感觉词会提醒，不拦。
 - **写明拿什么当证据。** 在「应该看到」那一格末尾加 `<span data-field="evidence" data-evidence="类型">证据：……</span>`。类型是 `output`（命令输出）、`screenshot`（截图）、`log`（日志片段）或 `file`（文件，或文件里的几行）。交接定稿时缺了会被拦下；只拿来看的旧方案不受影响，旧方案要重新定稿时补上。
 - **标出只能人验的。** 要看主观效果、要用真账号或真钱、要人在场的，在这一行的 `<tr>` 上加 `data-checker="human"`，标题后面写「人验」。其余的由执行者交证据、审查员核对，人最后确认对照表。
 - **结论一栏只留给人。** 写「还没验」（`unverified`），实际跑过、人确认了才改。

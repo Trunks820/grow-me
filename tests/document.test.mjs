@@ -355,7 +355,10 @@ test('localized status, question labels and criterion rows preserve the manifest
   assert.match(page, /<tbody><tr id="AC1"/);
   assert.match(page, /<details id="record-info" class="record-info">/);
   assert.match(page, /<code>AC1<\/code> <a href="#AC1">报名人收到回执<\/a>/);
-  assert.equal(readTaskText(page, { section: 'AC1' }), `${scope} | ${action} | ${result}证据：消息页截图\nunverified`);
+  assert.equal(readTaskText(page, { section: 'AC1' }), `${scope} | ${action} | ${result}证据：消息页截图\n还没验（unverified）`);
+  // An older page labelled with the machine value prints it once; an unlabelled one prints the value.
+  assert.equal(readTaskText(page.replace('<strong>还没验</strong>', 'unverified'), { section: 'AC1' }).split('\n').at(-1), 'unverified');
+  assert.equal(readTaskText(page.replace('<strong>还没验</strong>', ''), { section: 'AC1' }).split('\n').at(-1), 'unverified');
   const invalidStatus = page.replace('data-status="unverified"><strong>还没验</strong>', 'data-status="">unverified');
   assert.deepEqual(validateTask(invalidStatus).errors, ['AC1: missing/invalid criterion status']);
 });
@@ -422,6 +425,31 @@ test('vague words in a criterion are flagged without blocking, except inside quo
   assert.equal(status, 0);
   assert.deepEqual(report.warnings, ['AC1 用了「顺利」：换成看得见的结果，比如具体的文字、数字或状态', noIdeas]);
   assert.deepEqual(handoffReport('ac-good').report.warnings, [noIdeas]);
+});
+
+test("a feeling word inside the user's own choice or words is not flagged", async () => {
+  const { userWords } = await import('../scripts/compose-document.mjs');
+  const html = readFileSync(join(acceptanceFixtures, 'ac-vague-words.html'), 'utf8');
+  const flagged = 'AC1 用了「顺利」：换成看得见的结果，比如具体的文字、数字或状态';
+  assert.ok(validateTask(html, { handoff: true }).warnings.includes(flagged));
+  assert.ok(!validateTask(html, { handoff: true, userWords: ['页面顺利打开'] }).warnings.includes(flagged));
+  // Chosen labels and the user's own text count; options the user did not pick do not.
+  assert.deepEqual(userWords({ nodes: [
+    { options: [{ id: 'a', label: '完整日期' }, { id: 'b', label: '只写月日' }], answer: { option_ids: ['a'], text: '要能一眼看出' } },
+    { options: [], answer: null }
+  ] }), ['完整日期', '要能一眼看出']);
+});
+
+test("page dates follow the writer's local clock and keep UTC in the datetime attribute", () => {
+  const module = JSON.stringify(new URL('../scripts/compose-document.mjs', import.meta.url).href);
+  const stamp = TZ => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { localStamp } from ${module}; console.log(JSON.stringify(localStamp(new Date('2026-12-18T07:04:00Z'))));`
+  ], { env: { ...process.env, TZ }, encoding: 'utf8', windowsHide: true }).stdout);
+  assert.deepEqual(stamp('America/Los_Angeles'), { day: '2026-12-17', text: '2026-12-17 23:04（UTC-08:00）' });
+  assert.deepEqual(stamp('Asia/Shanghai'), { day: '2026-12-18', text: '2026-12-18 15:04（UTC+08:00）' });
+  assert.deepEqual(stamp('UTC'), { day: '2026-12-18', text: '2026-12-18 07:04（UTC+00:00）' });
+  const shell = readFileSync(new URL('../assets/writer-shell.html', import.meta.url), 'utf8');
+  assert.ok(shell.includes('<time datetime="{{GENERATED}}">{{GENERATEDTEXT}}</time>'));
 });
 
 test('the handoff lists each criterion with its evidence and checker and keeps the criterion text', () => {

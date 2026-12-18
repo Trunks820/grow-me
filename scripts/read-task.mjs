@@ -179,19 +179,31 @@ export function readTaskText(html, { section } = {}) {
       if (!visible() || nestedInStatus) return;
       if (TEXT_BLOCKS.has(tag) || tag === 'br' || tag === 'hr') lines.push('\n');
       else if (tag === 'td' || tag === 'th') lines.push(' | ');
-      if (statusAttribute !== undefined) lines.push(statusAttribute);
+      if (statusAttribute !== undefined) {
+        // Print the visible label with its machine value once the label has been read.
+        if (VOID_TAGS.has(tag)) lines.push(statusAttribute);
+        else stack.at(-1).status = { value: statusAttribute, label: [] };
+      }
     },
     end(tag) {
       const index = stack.findLastIndex(frame => frame.tag === tag);
       const shown = visible() &&
         !(index < 0 ? withinStatusLabel() : stack[index - 1]?.withinStatusLabel);
+      const status = index < 0 ? null : stack[index].status;
+      if (shown && status) {
+        const label = normalizeTaskSpace(status.label.join(''));
+        // Older pages show the machine value itself as the label.
+        lines.push(!status.value ? label : label && label !== status.value ? `${label}（${status.value}）` : status.value);
+      }
       if (shown && TEXT_BLOCKS.has(tag)) lines.push('\n');
       if (index < 0) return;
       if (tag === 'a' && shown && stack[index].href) lines.push(` [${stack[index].href}]`);
       stack.length = index;
     },
     data(value) {
-      if (visible() && !withinStatusLabel()) lines.push(value);
+      if (!visible()) return;
+      if (withinStatusLabel()) stack.findLast(frame => frame.status)?.status.label.push(value);
+      else lines.push(value);
     }
   });
 
