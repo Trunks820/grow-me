@@ -146,6 +146,7 @@ export class InterviewProgress {
   get gapCheck() {
     const check = this.log?.gapCheck;
     if (!check) return null;
+    if (check.status === 'choice' && (this.planRequested || this.getTree().revision !== check.revision)) return null;
     if (this.planRequested && ['enabled', 'checking'].includes(check.status)) return 'skipped';
     if (['checking', 'clear'].includes(check.status) && this.getTree().revision !== check.revision)
       return 'stale';

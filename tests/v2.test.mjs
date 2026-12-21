@@ -56,6 +56,27 @@ test('older tentative choices stay unresolved, and other branches can proceed', 
   assert.match(ctx.earlier_decisions[0].summary, /待定.*邮件通知/s);
 });
 
+test('a restored review decision gates the only final ideas offer and survives reload', async t => {
+  const s = await service(t,tree([node('a',{status:'answered',answer:{option_ids:['b'],text:''}})]));
+  const gap = action => s.post('/gap-check',{action,expected_revision:0});
+  const offer = () => s.post('/document/control',{action:'offer',expected_revision:0,
+    ideas:[{id:'I1',title:'站内信',reason:'保留原来的渠道',sources:['a']}]});
+  assert.equal((await gap('choose')).status,200);
+  assert.equal((await offer()).status,409);
+  assert.equal((await s.state()).core_ideas,undefined);
+  const restored=await s.start();
+  s.url=restored.url;
+  const check=()=>checkOnce({url:s.url,sessionId:'v2-regression'});
+  assert.equal((await check()).status,'waiting_for_user');
+  assert.equal((await gap('skip')).status,200);
+  assert.equal((await gap('start')).status,409);
+  assert.equal((await check()).status,'ready_for_ai');
+  assert.equal((await offer()).status,200);
+  assert.equal((await check()).status,'waiting_for_save');
+  assert.equal((await s.post('/document/control',{action:'offer',ideas:[],expected_revision:1})).status,409);
+  assert.equal((await s.post('/gap-check',{action:'start',expected_revision:1})).status,409);
+});
+
 test('idea offers require settled evidence and cannot authorize themselves', async t => {
   const s = await service(t, tree([
     node('pending', { status: 'answered', answer: { option_ids: ['a'], deferred: true, text: '' } }),
@@ -1480,4 +1501,14 @@ test('registered ACP review is checked, isolated and bound to a human choice',as
   assert.equal((await progress()).stage,'reviewed');
   assert.equal(readFileSync(trace,'utf8'),'one');
   await assert.rejects(invoke([...args,'--dry-run']));
+  assert.equal((await s.post('/gap-check',{action:'clear',expected_revision:revision})).status,200);
+  assert.equal((await invoke(check)).status,'ready_for_ai');
+  const current=await s.state();
+  assert.equal(current.core_ideas,undefined);
+  assert.equal((await s.post('/document/control',{action:'offer',expected_revision:revision,
+    ideas:[{id:'I1',title:'交付范围',reason:'按已确认的范围',sources:[current.nodes[0].id]}]})).status,200);
+  const done=await invoke(check);
+  assert.equal(done.status,'waiting_for_save');
+  assert.equal(done.gap_check,'clear');
+  assert.equal(readFileSync(trace,'utf8'),'one');
 });

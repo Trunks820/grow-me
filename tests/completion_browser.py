@@ -157,6 +157,14 @@ def check_ideas(browser, runtime, out, width, height):
         assert request(service.url, control, {'action': 'offer', 'ideas': ideas, 'expected_revision': 0})[0] == 200
         page.goto(service.url)
         panel = page.locator('#ideas-sheet')
+        expect(page.get_by_text('直接整理核心想法', exact=True)).to_be_visible()
+        expect(panel).to_be_hidden()
+        if width > 720:
+            page.get_by_text('请其他 AI 查漏', exact=True).click()
+            expect(panel).to_be_hidden()
+            page.get_by_text('跳过查漏，继续整理', exact=True).click()
+        else:
+            page.get_by_text('直接整理核心想法', exact=True).click()
         expect(panel).to_be_visible()
         expect(panel.locator('li')).to_have_count(3)
         capture(page, out, f'ideas-{width}')
@@ -172,12 +180,8 @@ def check_ideas(browser, runtime, out, width, height):
         page.reload()
         expect(first.get_by_label('结论')).to_have_value('等候时保留进度')
         first.get_by_text('改好了').click()
-        if width > 720:
-            panel.locator('.idea-check').click()
-            expect(panel).to_be_hidden()
-            page.get_by_text('跳过查漏，回到保存', exact=True).click()
-            expect(panel).to_be_visible()
-            expect(first.locator('h3')).to_have_text('等候时保留进度')
+        expect(panel.locator('.idea-check')).to_have_count(0)
+        expect(first.locator('h3')).to_have_text('等候时保留进度')
         second = panel.locator('li').nth(1)
         second.get_by_text('移除', exact=True).click()
         second.get_by_text('撤销移除').click()
@@ -275,6 +279,8 @@ def check_screens(browser, runtime, out):
                 expect(note.locator('textarea:visible').last).to_be_in_viewport()
                 page.goto(sheet.url)
                 panel = page.locator('#ideas-sheet')
+                if (width,height) == SCREENS[0]:
+                    page.get_by_text('直接整理核心想法', exact=True).click()
                 expect(panel).to_be_visible()
                 no_overflow(page)
                 assert panel.evaluate("""p => {

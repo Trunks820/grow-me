@@ -918,10 +918,20 @@ function showPicker() {
     const custom = el('label', '模型名', 'review-model');
     custom.append(typed);
     custom.hidden = true;
+    const effortField = el('label', '思考强度', 'review-model');
+    const effort = el('select');
+    effortField.append(effort);
+    const labels = { none:'关闭', minimal:'极低', low:'低', medium:'中', high:'高', xhigh:'很高', max:'最大', ultra:'超高' };
     let selected;
     const chosenModel = () => models.value === OTHER_MODEL ? typed.value.trim() : models.value;
     const update = () => {
       const model = chosenModel();
+      const rows = options.find(o => o.tool === selected)?.efforts;
+      const levels = rows?.find(r => r.model === '*' || r.model === (models.value === '' ? 'default' : model))?.levels ?? [];
+      effort.replaceChildren(new Option('工具默认', ''),
+        ...levels.map(value => new Option(labels[value] + '（' + value + '）', value)));
+      effort.disabled = !levels.length;
+      effortField.hidden = !levels.length;
       custom.hidden = models.value !== OTHER_MODEL;
       const same = model !== '' && model.toLowerCase() === reviewer.hostModel?.toLowerCase();
       hint.textContent = same ? '与当前助手模型相同，请改选。' : '';
@@ -967,27 +977,34 @@ function showPicker() {
       field.append(models);
       const reuse = el('label', undefined, 'review-reuse');
       reuse.append(remember, '本次需求后续审查沿用此选择');
-      form.append(field, custom, hint, reuse,
+      form.append(field, custom, effortField, hint, reuse,
         el('p', '会把脱敏后的需求与已提交回答交给所选 AI，只读审查可能消耗额度。'), submit);
       update();
       form.addEventListener('submit', event => {
         event.preventDefault();
         if (!submit.disabled) reviewAction('choose', {
-          tool: selected, model: chosenModel(), remember: remember.checked
+          tool: selected, model: chosenModel(), effort: effort.value, remember: remember.checked
         });
       });
     } else picker.append(el('p', '没有可用的只读审查者。请检查登录和只读权限后重新检测，或跳过。'));
     picker.append(button('重新检测', () => reviewAction('refresh')));
   }
-  picker.append(button('跳过查漏，回到保存', () => gapAction('skip')));
+  picker.append(button('跳过查漏，继续整理', () => gapAction('skip')));
   picker.showModal();
 }
 function renderWaiting() {
   card.append(el('p', `第 ${state.current_round} 轮 · 已提交`, 'k'));
+  if (!planRequested && (gapCheck === 'choice' || (!gapCheck && saveOffered() && state.core_ideas?.proposed?.length))) {
+    card.append(el('h2', '要请另一位 AI 查漏吗？', 'q'),
+      el('p', '查漏只看已提交的回答，最多补问一轮。之后再一起确认核心想法。', 'w'),
+      button('直接整理核心想法', () => gapAction('skip'), true),
+      button('请其他 AI 查漏', () => gapAction('start')));
+    return;
+  }
   if (gapCheck === 'checking') {
     if (reviewer?.stage === 'pick') {
       card.append(button('选择查漏助手', showPicker, true),
-        button('跳过查漏，回到保存', () => gapAction('skip')));
+        button('跳过查漏，继续整理', () => gapAction('skip')));
       return;
     }
     if (reviewer?.stage === 'failed') {
@@ -998,7 +1015,7 @@ function renderWaiting() {
         cli_changed: '程序已更新或位置变化，请重新核对。'
       }[reviewer.reason] ?? '没有收到完整的只读答复。';
       card.append(el('p', (toolNames[reviewer.tool] ?? reviewer.tool) + ' 查漏未完成。' + explanation, 'w'),
-        button('跳过查漏，回到保存', () => gapAction('skip')));
+        button('跳过查漏，继续整理', () => gapAction('skip')));
       return;
     }
     const heading = {
@@ -1009,12 +1026,13 @@ function renderWaiting() {
     const back = el('div');
     if (['chosen', 'ready'].includes(reviewer?.stage))
       back.append(button('改选', () => reviewAction('refresh')), '　');
-    back.append(button('跳过查漏，回到保存', () => gapAction('skip')));
+    back.append(button('跳过查漏，继续整理', () => gapAction('skip')));
     if (!isSleeping()) card.append(' · ');
     card.append(elapsedLine(waitingSince), back);
     return;
   }
-  waitingHeader(planRequested ? '正在准备保存…' : '正在想下一轮的问题…', '生长中');
+  waitingHeader(planRequested ? '正在准备保存…' :
+    ['clear', 'skipped', 'unavailable', 'asked'].includes(gapCheck) ? '正在整理核心想法…' : '正在想下一轮的问题…', '生长中');
   card.append(elapsedLine(waitingSince), el('p', '可以点树上的题目回看或修改。', 'w'));
   if (assistantDisplay === 'connected') {
     const late = el(
@@ -1028,8 +1046,7 @@ function renderWaiting() {
   }
   if (saveOffered()) {
     const hasIdeas = !planRequested && state.core_ideas?.proposed?.length;
-    const openIdeas = () => ideaSheet.open(state, detail => docAction('save', detail),
-      !gapCheck ? () => gapAction('start') : null);
+    const openIdeas = () => ideaSheet.open(state, detail => docAction('save', detail));
     const outcome = {
       clear: '查漏结束，没有需要补问的决定',
       asked: '本次补问已结束',
@@ -1276,7 +1293,7 @@ function render() {
         work.hidden = !work.textContent;
         header.append(work);
       } else renderWaiting();
-      if (!planRequested && gapCheck !== 'checking' && !review.length && !saveOffered()) {
+      if (!planRequested && !['choice','checking'].includes(gapCheck) && !review.length && !saveOffered()) {
         const plan = button('够了，先出方案', openPlanConfirmation);
         plan.id = 'request-plan';
         card.append(plan);

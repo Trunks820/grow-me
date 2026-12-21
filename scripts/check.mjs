@@ -146,7 +146,7 @@ export async function checkOnce({
         ? 'legacy_read_only'
         : state.status === 'complete'
           ? 'document'
-          : reviewer?.stage === 'pick'
+          : reviewer?.stage === 'pick' || activity.gap_check === 'choice'
             ? 'waiting_for_user'
           : activity.stage === 'waiting_for_save'
             ? 'waiting_for_save'
@@ -168,6 +168,7 @@ export async function checkOnce({
     ...(activity.gap_check ? { gap_check: activity.gap_check } : {}),
     ...(reviewer ? { reviewer: {
       stage: reviewer.stage, host: reviewer.host, tool: reviewer.tool, model: reviewer.model,
+      ...(reviewer.effort && { effort: reviewer.effort }),
       cross_model_verified: false
     } } : {}),
     instance_changed: Boolean(

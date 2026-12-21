@@ -119,9 +119,17 @@ function policyFile(cwd, extension, content) {
   return file;
 }
 
-export function singleArgs(tool, model, cwd, role = 'gap') {
+export function singleArgs(tool, model, cwd, role = 'gap', effort) {
   const name = model === 'default' ? '' : model;
-  return textDrivers.get(tool).args({ role, model: name, modelArgs: name ? ['--model', name] : [],
+  const modelArgs = name ? ['--model', name] : [];
+  if (effort) {
+    if (role !== 'gap' || !['codex','claude','agy'].includes(tool) ||
+        !['none','minimal','low','medium','high','xhigh','max','ultra'].includes(effort))
+      throw error('此工具不支持所选思考强度。', 'cli_version', true);
+    if (tool === 'codex') modelArgs.push('-c', 'model_reasoning_effort="' + effort + '"');
+    else modelArgs.push('--effort', effort);
+  }
+  return textDrivers.get(tool).args({ role, model: name, modelArgs,
     policy: (ext, text) => policyFile(cwd, ext, text) });
 }
 
@@ -271,9 +279,9 @@ export async function runAgent(options) {
       }
     }
   }
-  if (!driver || workspace && !args || options.transport === 'acp' || options.effort)
+  if (!driver || workspace && !args || options.transport === 'acp' || (role !== 'gap' && options.effort))
     throw error(info.label + ' 当前版本不支持所选角色、模型或会话。', 'cli_version', true);
-  const command = args ?? singleArgs(tool, model, cwd, role);
+  const command = args ?? singleArgs(tool, model, cwd, role, options.effort);
   const stdinText = driver.encode ? driver.encode(prompt) : prompt;
   submit();
   const result = await runBoundedCommand(info.exe, command, {

@@ -459,6 +459,9 @@ class SimUser:
             require(not self.identity_changed, '该地址已切换至另一访谈。')
             if tree and await page.locator('#meta').get_attribute('data-revision') == str(tree['revision']):
                 require(tree['schema_version'] == 2, '模拟用户需要可答题的 v2 访谈。')
+                if await self.button('直接整理核心想法').is_visible():
+                    await self.button('直接整理核心想法').click()
+                    continue
                 if self.save_revision is None and (
                         await save.is_visible() or await confirm.is_visible() or await ideas.is_visible()):
                     self.step = '保存并生成任务文档'

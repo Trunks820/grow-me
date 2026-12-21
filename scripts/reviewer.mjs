@@ -26,14 +26,14 @@ async function update(ctx, choice, action, detail = {}) {
 
 async function catalog(ctx, choice) {
   const hostModel = ctx.hostModel || choice.hostModel;
-  const report = await probeLocalReview({ host: choice.explicitHost, hostModel });
+  const report = await probeLocalReview({ host: choice.explicitHost, hostModel, withEfforts: true });
   return update(ctx, choice, 'catalog', {
     host: report.host.tool, hostModel,
     discovered: report.tools.filter(t => (t.adapter === null || t.adapter === 'acp') && t.found &&
       [null, 'host_unknown', 'current_host'].includes(t.excluded)).map(t => t.tool),
     options: report.tools.filter(t => !t.excluded || t.excluded === 'not_logged_in').map(t => ({
       tool: t.tool, readOnly: t.adapter_read_only, authorized: t.auth_status === 'verified_by_cli',
-      onUse: t.check_on_use, needsKey: t.text_auth_required, models: t.models, detection: t.detection_only, acp: t.adapter === 'acp'
+      onUse: t.check_on_use, needsKey: t.text_auth_required, models: t.models, efforts: t.efforts, detection: t.detection_only, acp: t.adapter === 'acp'
     }))
   });
 }
@@ -41,7 +41,7 @@ async function catalog(ctx, choice) {
 function options(choice, session) {
   return {
     request: requestKey(session), host: choice.explicitHost, hostModel: choice.hostModel,
-    reviewer: choice.tool, reviewerModel: choice.model, reuse: choice.fingerprint
+    reviewer: choice.tool, reviewerModel: choice.model, reviewerEffort: choice.effort, reuse: choice.fingerprint
   };
 }
 
@@ -78,7 +78,7 @@ async function run(args) {
       throw Error('交接选择不完整，请重新选择。');
     const report = await probeLocalReview({
       request: pref.request, host: flag('--host'), hostModel: flag('--host-model') || pref.host_model, reviewer: pref.tool,
-      reviewerModel: pref.model, reuse: pref.fingerprint
+      reviewerModel: pref.model, reviewerEffort: pref.effort, reuse: pref.fingerprint
     });
     if (report.host.tool !== pref.host) return { action: 'ask_user', reason: 'host_changed' };
     return report;
@@ -109,7 +109,7 @@ async function run(args) {
     return { action: 'ask_user', reason: report.reason ?? 'selection_changed' };
   }
   const summary = {
-    tool: choice.tool, requested_model: choice.model, cross_model_verified: false
+    tool: choice.tool, requested_model: choice.model, ...(choice.effort && { requested_effort: choice.effort }), cross_model_verified: false
   };
   if (!live) return { ...summary, action: 'rechecked', invoked: false };
   const running = await update(ctx, choice, 'begin');
@@ -120,7 +120,7 @@ async function run(args) {
   try {
     cwd = mkdtempSync(join(tmpdir(), 'grow-review-'));
     ({ text } = await runAgent({
-      tool: choice.tool, role: 'gap', cwd, prompt, model: choice.model,
+      tool: choice.tool, role: 'gap', cwd, prompt, model: choice.model, effort: choice.effort,
       fingerprint: executor.agent_fingerprint ?? executor.registration_stamp
     }));
   } catch (e) {

@@ -71,7 +71,7 @@ List the confirmed interview answers each work item relies on in `data-decisions
 
 ## 核心想法
 
-最终 `offer` 请求里加 `ideas`。如已启用独立查漏，把它附在 `/gap-check` 的 `start` 上，查漏无需补问时才展示。若有补问，之前的归纳作废，答完后重新生成。用户从保存页发起查漏时不用重发。收到 `plan_requested` 立即按普通 `offer` 收尾，不附 `ideas`。没有合适来源就省略，不编造。
+先完成[查漏选择和补问](gap-check.md)，再以最终回答归纳核心想法，只在最终 `offer` 请求里加 `ideas`。不要把草稿附在 `choose` 或 `start` 上。已处于 `waiting_for_save` 时等待用户操作。收到 `plan_requested` 立即按普通 `offer` 收尾，不附 `ideas`。没有合适来源就省略，不编造。
 
 ```json
 {

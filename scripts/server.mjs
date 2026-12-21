@@ -197,15 +197,31 @@ async function serve(arg, output) {
     }
     if (tree.nodes.some(n => n.status !== 'answered'))
       throw new InputError('请先提交并复核全部问题。', 409);
+    const fromOffer = documents.phase === 'offered';
+    if (data.action === 'choose') {
+      if (status || fromOffer) throw new InputError('收尾选择已变化，请重新短查。', 409);
+      runtimeLog.recordGapCheck('choice', tree.revision);
+      broadcastChange('gap_check');
+      return;
+    }
+    if (data.action === 'skip' && (status === 'choice' || (!status && fromOffer && tree.core_ideas))) {
+      runtimeLog.recordGapCheck('skipped', tree.revision);
+      progress.userEvent('reviewer');
+      broadcastChange('gap_check');
+      return;
+    }
     if (data.action === 'start') {
-      if (status !== 'enabled' && (status || documents.phase !== 'offered'))
+      if (!['choice', 'enabled'].includes(status) && (status || !fromOffer))
         throw new InputError('仅在收尾时查漏一次。', 409);
       // Withdraw an outstanding offer and invalidate old save requests before notifying the host.
-      const fromOffer = documents.phase === 'offered';
       const next = { ...tree, revision: tree.revision + 1 };
       if (data.ideas !== undefined && !fromOffer) next.core_ideas = { proposed: data.ideas };
       save(next, fromOffer ? 'gap_check' : null);
-      if (!fromOffer) runtimeLog.recordGapCheck('checking', tree.revision);
+      if (!fromOffer) {
+        runtimeLog.recordGapCheck('checking', tree.revision);
+        if (status === 'choice') progress.userEvent('reviewer');
+        broadcastChange('gap_check');
+      }
       progress.renewWorkLease();
       return;
     }
@@ -221,7 +237,10 @@ async function serve(arg, output) {
       if (!['clear', 'unavailable', 'skip'].includes(data.action))
         throw new InputError('未知查漏操作。');
       runtimeLog.recordGapCheck(data.action === 'skip' ? 'skipped' : data.action, tree.revision);
-      documents.control({ action: 'offer', expected_revision: tree.revision });
+      // Legacy hosts can already have a proposal. New hosts first read the
+      // final answers and publish a single offer after the review decision.
+      if (tree.core_ideas) documents.control({ action: 'offer', expected_revision: tree.revision });
+      else broadcastChange('gap_check');
       if (data.action === 'skip') progress.userEvent('reviewer');
     }
     progress.renewWorkLease();
@@ -735,20 +754,26 @@ async function serve(arg, output) {
           gapCheck(data);
           return json(res, 200, { revision: tree.revision, gap_check: progress.gapCheck });
         }
-        if (progress.gapCheck === 'checking' && ['/round', '/finish'].includes(url.pathname))
+        if (['choice','checking'].includes(progress.gapCheck) && ['/round', '/finish'].includes(url.pathname))
           throw new InputError('请通过 /gap-check 提交本次结果或跳过查漏。', 409);
         if (url.pathname === '/document/control') {
-          if (data.action === 'offer' && ['enabled', 'checking'].includes(progress.gapCheck))
+          if (data.action === 'offer' && ['enabled', 'checking', 'choice'].includes(progress.gapCheck))
             throw new InputError('请先通过 /gap-check 开始或结束本次查漏。', 409);
           if (data.action === 'offer' && data.ideas !== undefined) {
+            if (documents.phase === 'offered' && tree.core_ideas)
+              throw new InputError('本版核心想法已提交，请等待用户确认。', 409);
             if (progress.planRequested || data.expected_revision !== tree.revision ||
                 tree.status !== 'active' || tree.nodes.some(n => n.status !== 'answered'))
               throw new InputError('请按最新回答重新收尾，提前结束时不再发起确认。', 409);
+            const reviewed = progress.gapCheck === 'clear';
             save({ ...tree, revision: tree.revision + 1, core_ideas: { proposed: data.ideas } });
+            if (reviewed) runtimeLog.recordGapCheck('clear', tree.revision);
             data.expected_revision = tree.revision;
           }
           if (data.action === 'save' && data.confirm_ideas === true && req.headers.origin !== allowedOrigin)
             throw new InputError('请在访谈页面确认核心想法。', 403);
+          if (data.action === 'save' && data.confirm_ideas === true && !progress.gapCheck && !progress.planRequested)
+            throw new InputError('请先选择是否需要独立查漏。', 409);
           const result = documents.control(data);
           if (['save', 'retry'].includes(data.action)) progress.userEvent(data.action);
           else if (data.action !== 'close') progress.renewWorkLease();

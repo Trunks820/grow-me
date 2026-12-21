@@ -1,6 +1,6 @@
 {
   "name": "grow-me",
-  "version": "0.7.4",
+  "version": "0.8.0",
   "private": true,
   "description": "Let requirements grow into a tree, then into a readable project plan.",
   "license": "MIT",

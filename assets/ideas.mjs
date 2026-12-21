@@ -213,16 +213,13 @@ export function createIdeaSheet({ el, button }) {
 
   return {
     highlight,
-    open(tree, onSave, onCheck) {
+    open(tree, onSave) {
       if (sheet.open || pending) return;
       current = tree;
       save = onSave;
       revision = tree.revision;
       rows = restore(tree);
       editing = rows.find(row => row.draft);
-      const check = sheet.querySelector('.idea-check');
-      check.hidden = !onCheck;
-      check.onclick = onCheck;
       redraw();
       sheet.showModal();
       scroller.scrollTop = 0;

@@ -42,13 +42,14 @@ export function localReviewDecision(host, tools, options, identity) {
 
   const modelComparison = host.model && namedModel ? 'different_labels' : 'unknown';
   const fingerprint = createHash('sha256').update(JSON.stringify([
-    request, host, identity, chosen, instance, reviewerModel
+    request, host, identity, chosen, instance, reviewerModel, ...(options.reviewerEffort ? [options.reviewerEffort] : [])
   ])).digest('hex');
   if (reuse !== undefined && reuse !== fingerprint) {
     return ask('selection_changed', '需求、宿主、审查实例或工具状态已变，请重新选择。');
   }
 
   const cfg = { kind: chosen.adapter, model: reviewerModel, ...(['auto', 'acp'].includes(chosen.adapter) && { agent: chosen.tool }) };
+  if (options.reviewerEffort) cfg.reasoning_effort = options.reviewerEffort;
   const pending = [];
   if (!chosen.check_on_use && chosen.adapter !== 'acp' && chosen.auth_status !== 'verified_by_cli') pending.push('authorization');
   if (!chosen.adapter_read_only) pending.push('read_only_adapter');

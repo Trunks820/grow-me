@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changeReviewer, requestKey } from '../scripts/review-choice.mjs';
+import { changeReviewer, requestKey, reviewPreference } from '../scripts/review-choice.mjs';
+import { singleArgs } from '../vendor/grow-loop/src/run-agent.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,6 +70,25 @@ test('an empty model keeps the reviewer default and the call then omits --model'
     assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
   }
   assert.equal(invocation('codex', DEFAULT_MODEL).at(-1), '-');
+});
+
+test('effort follows the selected model, native arguments and opt-in handoff only', () => {
+  const catalog = host({stage:'discover',ticket:'t'}, { action:'catalog',host:'agy',options:[
+    {tool:'codex',readOnly:true,authorized:true,models:['first','second'],efforts:[
+      {model:'first',levels:['high','ultra','invalid']},{model:'second',levels:['high']}]}
+  ]});
+  const select=(model,effort)=>browser({...catalog,ticket:'t'},{action:'choose',tool:'codex',model,effort,remember:true});
+  const choice=select('first','ultra');
+  assert.equal(choice.effort,'ultra');
+  assert.equal(select('','high').effort,'high');
+  for (const model of ['second','','custom']) assert.throws(()=>select(model,'ultra'),/思考强度/);
+  assert.throws(()=>select('first','invalid'),/思考强度/);
+  assert.equal(reviewPreference({...choice,stage:'reviewed'},'s').effort,'ultra');
+  assert.equal(reviewPreference({...choice,stage:'reviewed',remember:false},'s'),null);
+  assert.ok(singleArgs('codex','first',null,'gap',choice.effort).includes('model_reasoning_effort="ultra"'));
+  for (const tool of ['claude','agy']) assert.deepEqual(singleArgs(tool,'default',null,'gap','high').slice(-2),['--effort','high']);
+  assert.throws(()=>singleArgs('grok','default',null,'gap','high'),/思考强度/);
+  assert.ok(!singleArgs('codex','default').some(a=>a.includes('reasoning_effort')));
 });
 
 test('reviewer --run sends one ACP prompt and removes its private folder on success and failure', async t => {
