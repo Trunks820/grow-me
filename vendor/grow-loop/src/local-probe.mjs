@@ -143,14 +143,19 @@ export async function probeLocalReview(options = {}) {
       entry.adapter = 'auto';
       entry.adapter_read_only = true;
     }
+    // Me's one-shot gap check can start the host's canonical driver afresh.
+    // A second name for the same executable never makes it another tool.
+    const sameHost = tool === host.tool;
     if (!host.tool) entry.excluded = 'host_unknown';
-    else if (tool === host.tool || (file && file.id === hostFile?.id)) entry.excluded = 'current_host';
+    else if (sameHost ? options.purpose !== 'gap' || !canCheckGaps(tool) || !command || entry.detection_only
+      : file && file.id === hostFile?.id) entry.excluded = 'current_host';
     else if (!file) entry.excluded = 'not_found';
     else if (command && (command.includes('*') || !dirs.some((dir) => path.relative(dir, path.dirname(command)) === ''))) entry.excluded = 'unsafe_path';
     else if (seen.has(file.id)) entry.excluded = 'duplicate';
     else if (instance === host.instance_id || instance === 'self') entry.excluded = 'same_instance';
     else if (selected && tool !== selected) entry.excluded = 'not_selected';
-    if (file && entry.excluded !== 'not_selected') seen.add(file.id);
+    if (file && entry.excluded !== 'not_selected' && !(options.purpose === 'gap' && entry.excluded === 'current_host'))
+      seen.add(file.id);
     return entry;
   });
   await Promise.all(tools.map(async (entry, index) => {

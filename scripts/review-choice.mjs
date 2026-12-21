@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { InputError } from './model.mjs';
+import { reviewComparison } from '../assets/presentation.mjs';
 import { defaultRedactor } from '../vendor/grow-loop/src/redact.mjs';
 import { DEFAULT_MODEL } from '../vendor/grow-loop/src/adapters/base.mjs';
 
@@ -31,7 +32,8 @@ function effortMenu(tool, models, raw) {
 
 // Only session-bound preferences may travel with the task. Never export a command or a path.
 export function reviewPreference(choice, session) {
-  if (!choice?.remember || choice.stage !== 'reviewed') return null;
+  if (!choice?.remember || choice.stage !== 'reviewed' || choice.tool === choice.host ||
+      reviewComparison(choice.hostModel, choice.model) === 'same_label') return null;
   return {
     request: requestKey(session), host: choice.host, tool: choice.tool, model: choice.model,
     ...(choice.effort && { effort: choice.effort }),
@@ -57,12 +59,12 @@ export function changeReviewer(current, data, fromHost) {
       check(stage === 'pick' && !host && (hosts.includes(data.host) || current.discovered?.includes(data.host)));
       return { ...next, stage: 'discover', explicitHost: data.host };
     }
-    check(data.action === 'choose' && stage === 'pick' && host && data.tool !== host);
+    check(data.action === 'choose' && stage === 'pick' && host);
     check(current.options.some(o => o.tool === data.tool && o.ready), '请选择已登录且支持只读审查的工具。');
     // An empty model keeps the reviewer's own default; the call then omits --model.
     const model = data.model === '' ? DEFAULT_MODEL : data.model;
     check(validModel(model), '模型名只能用字母、数字和 ._:+/-，或留空用默认模型。');
-    check(model.toLowerCase() !== current.hostModel?.toLowerCase(), '与当前助手模型相同，请改选。');
+    const gapOnly = data.tool === host || reviewComparison(current.hostModel, model) === 'same_label';
     const effort = data.effort ?? '';
     const menu = current.options.find(o => o.tool === data.tool)?.efforts;
     check(effort === '' || menu?.some(r => (r.model === '*' || r.model === model) && r.levels.includes(effort)),
@@ -70,7 +72,7 @@ export function changeReviewer(current, data, fromHost) {
     return {
       ...next, stage: 'chosen', host, tool: data.tool, model,
       ...(effort && { effort }),
-      remember: data.remember === true, explicitHost: current.explicitHost
+      remember: !gapOnly && data.remember === true, explicitHost: current.explicitHost
     };
   }
   if (data.action === 'catalog') {
@@ -79,9 +81,10 @@ export function changeReviewer(current, data, fromHost) {
       .filter(id => isDiscoveryId(id) && !hosts.includes(id) && defaultRedactor.redactString(id) === id))].slice(0, 48);
     check((data.host === null || hosts.includes(data.host) || discovered.includes(data.host)) && Array.isArray(data.options) &&
       (!data.hostModel || validModel(data.hostModel)));
-    const options = [...tools, ...discovered].filter(tool => tool !== data.host).flatMap(tool => {
+    const options = [...tools, ...discovered].flatMap(tool => {
       const o = data.options.find(entry => entry?.tool === tool);
       if (!o || !data.host) return [];
+      if (tool === data.host && (!canCheckGaps(tool) || o.detection || o.readOnly !== true)) return [];
       if (discovered.includes(tool)) {
         // Untrusted local metadata is for display only, even if it claims a login or a model.
         if (o.acp === true && !o.detection && o.readOnly === true) {

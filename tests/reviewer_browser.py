@@ -166,7 +166,7 @@ def auth_flow(browser, work):
         service.close()
 
 
-def closing_flow(browser, work, review):
+def closing_flow(browser, work, review, followup=False):
     service = Service(work, seed([node('scope', '先做什么？', answered=True)]))
     page = browser.new_page(viewport={'width': 390 if review else 1280, 'height': 740}, reduced_motion='reduce')
     try:
@@ -181,7 +181,7 @@ def closing_flow(browser, work, review):
         no_overflow(page)
         page.screenshot(path=str(work / 'decision.png'))
         if review:
-            page.get_by_text('请其他 AI 查漏', exact=True).click()
+            page.get_by_text('新会话查漏', exact=True).click()
             wait_for(page, service, 'discover')
             host_post(service, 'catalog', host='agy', options=[
                 {'tool':'codex', 'readOnly':True, 'authorized':True}])
@@ -192,15 +192,23 @@ def closing_flow(browser, work, review):
             host_post(service,'begin')
             expect(panel).to_be_hidden()
             host_post(service,'reviewed')
-            assert request(service.url,'/gap-check',{'action':'clear','expected_revision':1})[0] == 200
+            if followup:
+                assert request(service.url,'/gap-check',{'action':'ask','expected_revision':1,
+                    'round':2,'nodes':[node('timeout','逾期怎么办？',round=2)]})[0] == 200
+                expect(page.locator('#node-dialog')).to_be_visible()
+                assert request(service.url,'/submit',{'round':2,'expected_revision':2,
+                    'answers':[{'id':'timeout','answer':{'option_ids':[],'text':'递补下一位'}}]})[0] == 200
+                expect(page.locator('#node-dialog')).to_be_hidden()
+            else:
+                assert request(service.url,'/gap-check',{'action':'clear','expected_revision':1})[0] == 200
         else:
             direct.click()
         expect(page.get_by_text('正在整理核心想法…',exact=True)).to_be_visible()
         assert 'core_ideas' not in service.state()
-        assert request(service.url, '/document/control', {'action':'offer','expected_revision':int(review),
+        assert request(service.url, '/document/control', {'action':'offer','expected_revision':service.state()['revision'],
             'ideas':[{'id':'I1','title':'先定范围','reason':'用户已明确','sources':['scope']}]})[0] == 200
         expect(panel).to_be_visible()
-        expect(page.get_by_text('请其他 AI 查漏',exact=True)).to_have_count(0)
+        expect(page.get_by_text('新会话查漏',exact=True)).to_have_count(0)
         panel.locator('.idea-confirm').click()
         expect(panel).to_be_hidden()
         assert service.state()['core_ideas']['confirmed']
@@ -209,11 +217,45 @@ def closing_flow(browser, work, review):
         service.close()
 
 
+def same_host_flow(browser, work, viewport):
+    service = Service(work, seed([node('scope', '先做什么？', answered=True)]))
+    page = browser.new_page(viewport=viewport, reduced_motion='reduce')
+    try:
+        for action in ['enable','start']:
+            assert request(service.url, '/gap-check', {'action':action,'expected_revision':0})[0] == 200
+        host_post(service, 'catalog', host='codex', hostModel='gpt-6.3-astra', options=[
+            {'tool':'codex','readOnly':True,'authorized':True,'models':['gpt-6.3-astra','gpt-6.2-sol']},
+            {'tool':'claude','readOnly':True,'authorized':True,'models':['sonnet']}])
+        page.goto(service.url)
+        picker = page.locator('#review-picker')
+        expect(picker.get_by_role('radio').first).to_have_value('claude')
+        picker.get_by_role('radio',name='Codex').check()
+        expect(picker.get_by_text('当前工具 · 新会话')).to_be_visible()
+        expect(picker.get_by_text('无法确认是否',exact=False)).to_be_visible()
+        model = picker.get_by_role('combobox', name='审查模型')
+        model.select_option('gpt-6.2-sol')
+        expect(picker.get_by_text('模型名称不同',exact=False)).to_be_visible()
+        model.select_option('gpt-6.3-astra')
+        expect(picker.get_by_text('模型名称相同',exact=False)).to_be_visible()
+        expect(picker.locator('.review-reuse')).to_be_hidden()
+        no_overflow(page)
+        page.screenshot(path=str(work/'same.png'))
+        picker.get_by_role('button',name='确认并查漏').click()
+        choice = wait_for(page, service, 'chosen')
+        assert choice['tool']==choice['host']=='codex' and not choice['remember']
+    finally:
+        page.close()
+        service.close()
+
+
 def run(work):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
+        for width,height in [(320,568),(844,390),(1440,900)]:
+            same_host_flow(browser,work / f'same-{width}',{'width':width,'height':height})
         closing_flow(browser, work / 'direct', False)
         closing_flow(browser, work / 'review', True)
+        closing_flow(browser, work / 'followup', True, True)
         auth_flow(browser, work / 'auth')
         pick_flow(browser, work / 'desktop', {'width': 1280, 'height': 720}, '')
         pick_flow(browser, work / 'mobile', {'width': 390, 'height': 844}, 'gpt-6.2-sol')

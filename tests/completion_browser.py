@@ -160,7 +160,7 @@ def check_ideas(browser, runtime, out, width, height):
         expect(page.get_by_text('直接整理核心想法', exact=True)).to_be_visible()
         expect(panel).to_be_hidden()
         if width > 720:
-            page.get_by_text('请其他 AI 查漏', exact=True).click()
+            page.get_by_text('新会话查漏', exact=True).click()
             expect(panel).to_be_hidden()
             page.get_by_text('跳过查漏，继续整理', exact=True).click()
         else:

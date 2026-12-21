@@ -249,6 +249,8 @@ function workspaceResult(tool, lines) {
 
 export async function runAgent(options) {
   const { tool, cwd, role, model, prompt, signal, timeoutMs = 120000, onSubmit, resumeSessionId } = options;
+  if (role === 'gap' && resumeSessionId != null)
+    throw error('查漏只能使用新会话。', 'cli_permission', true);
   if (!['gap','digest','review','implement'].includes(role) || !prompt?.trim() ||
       model && !/^[\w][\w.:/+-]{0,95}$/.test(model)) throw error('请核对任务、角色和模型。');
   const workspace = role === 'implement' || role === 'review';

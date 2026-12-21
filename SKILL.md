@@ -38,6 +38,6 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
    - 其他情况下，常规问题答完、未发 `offer` 且无 `gap_check` 时，先向 `/gap-check` 发 `choose`（带预期会话和修订号），等待用户在网页选择。`choice` 只等待，`enabled` 直接发 `start`，均不附草稿。`checking` 时按[查漏规则](references/gap-check.md)短查，只有 `reviewer.stage: "ready"` 且获准才交给所选工具查漏，最多补问一轮。`skipped`、`clear`、`unavailable`、`stale` 或 `asked` 补答结束后，按最新原话发布最终 `offer`，不再发起查漏。已有 `waiting_for_save` 就等用户保存，不能重复发布。
 5. 保存后用 `check.mjs` 回执的 `document.job_id` 执行 claim，不再新开代码调查。唯一例外：保存前没记下项目的运行和测试命令时，写验收前可以直接读 `VERIFY.md`（没有就读 `AGENTS.md` 或 README 里讲启动和测试的部分）照抄，不读代码。用 `render-chapter.mjs` 渲染冻结答案原话，AI 只写说明。**每写完一章，立刻运行 `compose-document.mjs --preview --url <local-url>` 发布成功，再写下一章。** 写法、编号、关联和定稿校验按写作指引与分章交付。交接只取方案与冻结访谈，不查代码、不估改动规模。
 6. 恢复后先运行 `check.mjs`，核对身份、实例和 revision；curl GET 不算轮询。服务不在时按 [恢复规则](references/runtime.md#恢复原会话) 从原文件重启后立即短查。
-7. 若生成的 `task.manifest.json` 有 `reviewer_preference`，后续方案或代码审查前用 `node scripts/reviewer.mjs --handoff <清单路径>` 复核，按[查漏与交接](references/gap-check.md)处理。只保留本次选择，不自动派发或修改 Loop 路由。
+7. 查漏可以使用当前工具的新会话。不得复用原会话，不把同工具或同名模型的查漏当作独立验收。若生成的 `task.manifest.json` 有 `reviewer_preference`，后续方案或代码审查前用 `node scripts/reviewer.mjs --handoff <清单路径>` 复核，按[查漏与交接](references/gap-check.md)处理。不自动派发或修改 Loop 路由。
 
 只在排查本机服务时读 [服务参考](references/service-reference.md)，只在开发 grow-me 本身时读 [验证与计时](references/verification.md) 和 [视觉规范](references/VISUAL-SPEC.md)。保留真实失败与未测项；CLI 安装成功、受控浏览器通过都不等于另一个助手真跑通过。

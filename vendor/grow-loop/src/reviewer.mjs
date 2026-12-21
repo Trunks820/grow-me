@@ -36,11 +36,12 @@ export function localReviewDecision(host, tools, options, identity) {
   if (chosen.detection_only) {
     return ask('detection_only', '仅发现程序，尚未验证调用方式和只读权限。请改选已支持的工具。');
   }
-  if (host.model && namedModel && host.model.toLowerCase() === namedModel.toLowerCase()) {
+  const sameModel = host.model && namedModel && host.model.toLowerCase() === namedModel.toLowerCase();
+  if (sameModel && options.purpose !== 'gap') {
     return ask('same_model', '双方声明了相同模型。独立实例可以另作复核，跨模型审查需要另选。');
   }
 
-  const modelComparison = host.model && namedModel ? 'different_labels' : 'unknown';
+  const modelComparison = sameModel ? 'same_label' : host.model && namedModel ? 'different_labels' : 'unknown';
   const fingerprint = createHash('sha256').update(JSON.stringify([
     request, host, identity, chosen, instance, reviewerModel, ...(options.reviewerEffort ? [options.reviewerEffort] : [])
   ])).digest('hex');

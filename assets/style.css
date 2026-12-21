@@ -1297,7 +1297,7 @@ body.note-open #card:not([data-scene='questions']) {
   flex: 1; min-width: 0; padding: 7px; border: 1px solid var(--line);
   border-radius: 7px; color: var(--ink); background: #fff9; font: inherit;
 }
-#review-picker .review-model[hidden] { display: none; }
+#review-picker .review-model[hidden], #review-picker .review-reuse[hidden] { display: none; }
 #review-picker .review-reuse { padding: 4px 0; }
 #review-picker .review-warning { color: #934824; }
 

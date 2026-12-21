@@ -773,7 +773,7 @@ async function serve(arg, output) {
           if (data.action === 'save' && data.confirm_ideas === true && req.headers.origin !== allowedOrigin)
             throw new InputError('请在访谈页面确认核心想法。', 403);
           if (data.action === 'save' && data.confirm_ideas === true && !progress.gapCheck && !progress.planRequested)
-            throw new InputError('请先选择是否需要独立查漏。', 409);
+            throw new InputError('请先选择是否需要新会话查漏。', 409);
           const result = documents.control(data);
           if (['save', 'retry'].includes(data.action)) progress.userEvent(data.action);
           else if (data.action !== 'close') progress.renewWorkLease();

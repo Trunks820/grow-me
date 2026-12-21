@@ -1,6 +1,6 @@
 # 保存前查漏
 
-只用于本次 v2 访谈。当前助手主持访谈、核实与出题，由用户选择本机另一款 AI 工具只读核对一次。网页和轮询只处理状态与探测，不自动调用模型。
+只用于本次 v2 访谈。主持助手负责核实与出题，用户选择本机工具在新会话中只读查漏一次。当前工具的内置适配器可以另开会话，严禁用原会话继续审查或复用主持人的会话号。网页和轮询只处理状态与探测，不自动调用模型。
 
 ## 开启与退出
 
@@ -37,6 +37,6 @@ node scripts/reviewer.mjs --url <本机地址> --session <访谈ID> --revision <
 
 ## 沿用本次选择
 
-用户允许沿用、独立查漏已返回且意见已处理时，在线定稿在 `task.manifest.json` 写入 `reviewer_preference`。这是偏好，不是派审授权。交接时同时保留这份原清单，单独从 HTML 导出不会恢复选择。
+同工具或明确同名模型的新会话只用于查漏，不能算作独立验收，不写入交接偏好。模型未知时不得声称已跨模型。其他选择仅在用户允许沿用、查漏已返回且意见已处理后，才在在线定稿的 `task.manifest.json` 中写入 `reviewer_preference`。沿用仍需另行授权。交接时同时保留这份原清单，单独从 HTML 导出不会恢复选择。
 
 后续审查前在原宿主运行 `node scripts/reviewer.mjs --handoff <task.manifest.json>`。只在 `rechecked` 且有 `selection.executor` 时核对目标实例、命令和模型。新会话或身份不符、状态变动、缺少指纹都需要用户重新选择。主动改选时用 `node scripts/reviewer.mjs --local` 重新列候选。进入 Loop 时先核对实际路由、执行者和只读参数，执行 `grow-loop dispatch --stage review --dry-run`，不符就暂停。沿用原轮次，不添加额外审查，不能自动修改 Loop 配置。
