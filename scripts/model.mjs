@@ -483,7 +483,8 @@ export function finish(tree, body) {
   if (tree.core_ideas || !tree.nodes.some(n => n.id === 'core-ideas')) {
     const confirmed = body.confirm_ideas === true;
     requireValue(confirmed || body.items === undefined, '请明确确认核心想法');
-    next.core_ideas = { proposed: tree.core_ideas?.proposed ?? [], confirmed, items: confirmed ? body.items : [] };
+    const proposed = !confirmed && body.omit_proposal ? [] : tree.core_ideas?.proposed ?? [];
+    next.core_ideas = { proposed, confirmed, items: confirmed ? body.items : [] };
     validateIdeas(next);
   }
   next.revision++;

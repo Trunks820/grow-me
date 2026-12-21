@@ -157,19 +157,21 @@ def check_ideas(browser, runtime, out, width, height):
         assert request(service.url, control, {'action': 'offer', 'ideas': ideas, 'expected_revision': 0})[0] == 200
         page.goto(service.url)
         panel = page.locator('#ideas-sheet')
-        expect(page.get_by_text('直接整理核心想法', exact=True)).to_be_visible()
+        expect(page.get_by_text('保存并生成任务文档', exact=True)).to_be_visible()
         expect(panel).to_be_hidden()
         if width > 720:
             page.get_by_text('新会话查漏', exact=True).click()
             expect(panel).to_be_hidden()
             page.get_by_text('跳过查漏，继续整理', exact=True).click()
-        else:
-            page.get_by_text('直接整理核心想法', exact=True).click()
+        expect(panel).to_be_hidden()
+        page.get_by_text('核对核心想法', exact=True).click()
         expect(panel).to_be_visible()
         expect(panel.locator('li')).to_have_count(3)
         capture(page, out, f'ideas-{width}')
         first = panel.locator('li').first
+        expect(first.get_by_text(ideas[0]['reason'],exact=True)).to_be_hidden()
         first.locator('summary').click()
+        expect(first.get_by_text(ideas[0]['reason'],exact=True)).to_be_visible()
         expect(first.locator('blockquote').first).to_have_text(tree['nodes'][0]['answer']['text'])
         expect(page.locator('.tree-node.idea-source')).to_have_count(2)
         capture(page, out, f'sources-{width}')
@@ -280,7 +282,7 @@ def check_screens(browser, runtime, out):
                 page.goto(sheet.url)
                 panel = page.locator('#ideas-sheet')
                 if (width,height) == SCREENS[0]:
-                    page.get_by_text('直接整理核心想法', exact=True).click()
+                    page.get_by_text('核对核心想法', exact=True).click()
                 expect(panel).to_be_visible()
                 no_overflow(page)
                 assert panel.evaluate("""p => {

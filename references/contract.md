@@ -62,7 +62,7 @@ Read this section before offering save.
 
 Each entry in `/context` carries a derived `decision` state. Use `confirmed` for settled premises, follow `superseded_by` for refinements, and keep `pending`, `deferred`, `unclear`, `needs_review`, `awaiting_followup` and `replaced` out of new dependencies and recommendation sources. A direct `rephrases` link can still target an unclear or eligible written answer. Do not ask for details of a rejected branch.
 
-When the interview is ready to close, send `/gap-check` action `choose` and wait for the person, or `start` if already enabled. After the choice, any review and follow-up answers, send optional `ideas` only on the final `offer`. Early plan requests skip this step. See [the example](writer-guide.md#核心想法). Publishing a proposal increments the revision. Read the returned revision before continuing. Each stable ID starts with a letter, uses up to 64 ASCII letters, digits, underscores or hyphens, and cannot start with `user-`. Cite settled node IDs. Up to five AI entries are allowed. An answer mutation or a new round withdraws the proposal. On restart an intact proposal restores the offer unless a gap check is in progress.
+Default to a plain `offer` without `ideas` unless a gap check was already enabled. Only the browser may send `/document/control` action `request_ideas` with the current revision and session. When `check.mjs` returns `ready_for_ai` with `ideas_requested: true`, publish a short `ideas` array on the final `offer` (empty if unnecessary). Early plan requests skip this step. See [the example](writer-guide.md#核心想法). Publishing a proposal increments the revision. Read the returned revision before continuing. Each stable ID starts with a letter, uses up to 64 ASCII letters, digits, underscores or hyphens, and cannot start with `user-`. Cite settled node IDs. Up to five AI entries are allowed. An answer mutation or a new round withdraws the proposal. On restart an intact proposal restores the offer unless a gap check is in progress.
 
 Only the user-facing save sends `confirm_ideas: true` with the final `items` array. An empty array explicitly removes all ideas. Source IDs of retained entries cannot change. Browser-authored additions have a `user-` ID and no invented question sources. `tree.core_ideas` keeps the proposal separate from confirmed items. An ordinary save never endorses proposals. Never send edits from the host. Final HTML and manifest must agree with the frozen choice.
 
@@ -70,7 +70,7 @@ Only the user-facing save sends `confirm_ideas: true` with the final `items` arr
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | /document/control | action offer / save / claim / progress / chapter / ready / failed / retry / close, with expected_session_id and expected_revision; claim / progress / chapter / ready / failed also require the current job_id |
+| POST | /document/control | action offer / request_ideas (browser only) / save / claim / progress / chapter / ready / failed / retry / close, with expected_session_id and expected_revision; claim / progress / chapter / ready / failed also require the current job_id |
 | GET | /document/status | phase, control sequence, offered revision, job, failure and source context derived from tree.json |
 | GET | /context | Bounded decision summary, exact latest answers, full dependency/status index and source revision/digest |
 

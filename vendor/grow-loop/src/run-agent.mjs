@@ -233,8 +233,7 @@ function workspaceSpec({ tool, role, model, resumeSessionId, runDir }, flags) {
   return null;
 }
 
-function workspaceResult(tool, lines) {
-  const events = lines();
+function workspaceResult(tool, events) {
   const last = events.at(-1);
   if (events.some(e => e.event === 'error' || e.type === 'error' || e.is_error || e.result?.denied_actions?.length))
     throw error('工具报告了错误或权限申请被拒，未采纳本次结果。');
@@ -270,7 +269,7 @@ export async function runAgent(options) {
     try {
       const result = await runAcp(route, {
         cwd, env, model, signal, prompt, resumeSessionId, timeoutMs,
-        effort: options.effort, readOnly: role !== 'implement', noTools: !workspace,
+        effort: options.effort, readOnly: role !== 'implement', noTools: !workspace, onUsage: options.onUsage,
         beforePrompt: submit, onSessionStarted: (id, resume) => { if (resume) options.onSessionStarted?.(id); }
       });
       return { ...result, transport: 'acp' };
@@ -304,7 +303,11 @@ export async function runAgent(options) {
   });
   let output;
   try {
-    output = workspace ? workspaceResult(tool, lines) : { text: driver.decode({
+    if (workspace) {
+      const events = lines();
+      options.onUsage?.(events.at(-1)?.result?.usage ?? events.at(-1)?.usage, events);
+      output = workspaceResult(tool, events);
+    } else output = { text: driver.decode({
       get events() { return lines(); }, get json() { return JSON.parse(result.stdout); }
     }) };
   } catch (cause) {

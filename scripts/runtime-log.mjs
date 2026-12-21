@@ -61,7 +61,7 @@ export class RuntimeLog {
   after(sequence, revision) {
     return this.events.filter(
       e => e.sequence > sequence && (revision === undefined || e.revision > revision ||
-        (e.kind === 'reviewer' && e.revision === revision))
+        (['reviewer','request_ideas'].includes(e.kind) && e.revision === revision))
     );
   }
 }

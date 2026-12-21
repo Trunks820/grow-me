@@ -79,6 +79,7 @@ let state,
   draftsSaved = false,
   documentState = { phase: 'idle' },
   planRequested = false,
+  ideasRequested = false,
   gapCheck = null,
   reviewer = null,
   busy = false,
@@ -1007,13 +1008,6 @@ function showPicker() {
 }
 function renderWaiting() {
   card.append(el('p', `第 ${state.current_round} 轮 · 已提交`, 'k'));
-  if (!planRequested && (gapCheck === 'choice' || (!gapCheck && saveOffered() && state.core_ideas?.proposed?.length))) {
-    card.append(el('h2', '要开新会话查漏吗？', 'q'),
-      el('p', '查漏只看已提交的回答，最多补问一轮。之后再一起确认核心想法。', 'w'),
-      button('直接整理核心想法', () => gapAction('skip'), true),
-      button('新会话查漏', () => gapAction('start')));
-    return;
-  }
   if (gapCheck === 'checking') {
     if (reviewer?.stage === 'pick') {
       card.append(button('选择查漏助手', showPicker, true),
@@ -1044,8 +1038,8 @@ function renderWaiting() {
     card.append(elapsedLine(waitingSince), back);
     return;
   }
-  waitingHeader(planRequested ? '正在准备保存…' :
-    ['clear', 'skipped', 'unavailable', 'asked'].includes(gapCheck) ? '正在整理核心想法…' : '正在想下一轮的问题…', '生长中');
+  waitingHeader(planRequested ? '正在准备保存…' : ideasRequested ? '正在整理核心想法…' :
+    ['clear', 'skipped', 'unavailable', 'asked'].includes(gapCheck) ? '正在准备保存…' : '正在想下一轮的问题…', '生长中');
   card.append(elapsedLine(waitingSince), el('p', '可以点树上的题目回看或修改。', 'w'));
   if (assistantDisplay === 'connected') {
     const late = el(
@@ -1058,7 +1052,7 @@ function renderWaiting() {
     card.append(late);
   }
   if (saveOffered()) {
-    const hasIdeas = !planRequested && state.core_ideas?.proposed?.length;
+    const hasIdeas = ideasRequested && state.core_ideas?.proposed?.length;
     const openIdeas = () => ideaSheet.open(state, detail => docAction('save', detail));
     const outcome = {
       clear: '查漏结束，没有需要补问的决定',
@@ -1068,7 +1062,7 @@ function renderWaiting() {
       stale: '回答有变动，原查漏结果已失效'
     }[gapCheck];
     card.replaceChildren(
-      el('p', outcome || '访谈可保存', 'k'),
+      el('p', ideasRequested && !hasIdeas ? '没有需要额外确认的核心想法' : outcome || '访谈可保存', 'k'),
       el('h2', '这一棵树，可以结果了。', 'q'),
       el('p', '保存后这次访谈只读，接下来生成方案、开发清单与验收标准。', 'w'),
       hasIdeas ? button('确认核心想法', openIdeas, true) :
@@ -1078,10 +1072,17 @@ function renderWaiting() {
       shownOffer = state.revision;
       openIdeas();
     }
-    if (!planRequested && !gapCheck) {
-      const check = button('AI 查漏一次', () => gapAction('start'));
-      check.title = '用新会话检查已提交的回答，最多补问一轮';
-      card.append(check);
+    if (!planRequested && !ideasRequested) {
+      const optional = el('div', '', 'save-options');
+      if (!gapCheck || gapCheck === 'choice') {
+        const check = button('新会话查漏', () => gapAction('start'));
+        check.title = '用新会话检查已提交的回答，最多补问一轮';
+        optional.append(check);
+      }
+      const ideas = button('核对核心想法', () => docAction('request_ideas'));
+      ideas.title = '整理最重要的几条结论，逐条核对后保存。如需查漏，请先查漏。';
+      optional.append(ideas);
+      card.append(optional);
     }
   }
 }
@@ -2238,7 +2239,8 @@ async function refresh(force = false) {
   if (sequence < appliedRefresh || (state && next.revision < state.revision)) return;
   appliedRefresh = sequence;
   const changed = !state || next.revision !== state.revision,
-    planChanged = planRequested !== Boolean(progress.plan_requested),
+    planChanged = planRequested !== Boolean(progress.plan_requested) ||
+      ideasRequested !== Boolean(progress.ideas_requested),
     gapChanged = gapCheck !== (progress.gap_check ?? null),
     reviewerChanged = reviewer?.ticket !== progress.reviewer?.ticket,
     docChanged = docResponse
@@ -2291,6 +2293,7 @@ async function refresh(force = false) {
     lastDocSequence = doc.sequence ?? null;
   }
   planRequested = Boolean(progress.plan_requested);
+  ideasRequested = Boolean(progress.ideas_requested);
   gapCheck = progress.gap_check ?? null;
   reviewer = progress.reviewer ?? null;
   if (reviewerChanged && picker.open) picker.close();

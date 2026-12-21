@@ -62,7 +62,8 @@ export function createIdeaSheet({ el, button }) {
     }
     const details = el('details');
     const number = n => current.nodes.indexOf(n) + 1;
-    details.append(el('summary', '看第 ' + nodes.map(number).join('、') + ' 题的原话'));
+    details.append(el('summary', '理由与原话 · 第 ' + nodes.map(number).join('、') + ' 题'));
+    if (row.item.reason) details.append(el('p', row.item.reason));
     for (const n of nodes) {
       const q = el('p', number(n) + '. ' + n.question);
       details.append(q, el('blockquote', displayAnswer(n)));
@@ -144,7 +145,7 @@ export function createIdeaSheet({ el, button }) {
         if (editing === row) editor(row, section);
         else {
           section.append(el('h3', row.item.title));
-          if (row.item.reason) section.append(el('p', row.item.reason));
+          if (!row.item.sources.length && row.item.reason) section.append(el('p', row.item.reason));
           if (row.changed) controls.append(button('核对无误', () => {
             row.changed = false;
             redraw(row);

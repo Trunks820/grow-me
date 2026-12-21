@@ -159,20 +159,20 @@ def auth_flow(browser, work):
         expect(page.get_by_text('DEEPSEEK_API_KEY', exact=False)).to_be_visible()
         no_overflow(page)
         page.get_by_role('button', name='跳过查漏，继续整理', exact=True).click()
-        expect(page.get_by_text('正在整理核心想法…', exact=True)).to_be_visible()
+        expect(page.get_by_text('保存并生成任务文档', exact=True)).to_be_visible()
         expect(page.locator('#ideas-sheet')).to_be_hidden()
     finally:
         page.close()
         service.close()
 
 
-def closing_flow(browser, work, review, followup=False):
+def closing_flow(browser, work, review, followup=False, ideas=False):
     service = Service(work, seed([node('scope', '先做什么？', answered=True)]))
     page = browser.new_page(viewport={'width': 390 if review else 1280, 'height': 740}, reduced_motion='reduce')
     try:
         page.goto(service.url)
-        assert request(service.url, '/gap-check', {'action':'choose', 'expected_revision':0})[0] == 200
-        direct = page.get_by_text('直接整理核心想法', exact=True)
+        assert request(service.url, '/document/control', {'action':'offer', 'expected_revision':0})[0] == 200
+        direct = page.get_by_text('保存并生成任务文档', exact=True)
         expect(direct).to_be_visible()
         page.reload()
         expect(direct).to_be_visible()
@@ -199,11 +199,22 @@ def closing_flow(browser, work, review, followup=False):
                 assert request(service.url,'/submit',{'round':2,'expected_revision':2,
                     'answers':[{'id':'timeout','answer':{'option_ids':[],'text':'递补下一位'}}]})[0] == 200
                 expect(page.locator('#node-dialog')).to_be_hidden()
+                assert request(service.url,'/document/control',{'action':'offer','expected_revision':3})[0] == 200
             else:
                 assert request(service.url,'/gap-check',{'action':'clear','expected_revision':1})[0] == 200
-        else:
+        expect(direct).to_be_visible()
+        expect(panel).to_be_hidden()
+        assert not request(service.url,'/progress')[1].get('ideas_requested')
+        if not ideas:
             direct.click()
+            expect(direct).to_be_hidden()
+            frozen=service.state()
+            assert frozen['status']=='complete' and not frozen['core_ideas']['confirmed']
+            assert not frozen['core_ideas']['proposed'] and frozen['nodes'][0]['answer']['text']
+            return
+        page.get_by_text('核对核心想法',exact=True).click()
         expect(page.get_by_text('正在整理核心想法…',exact=True)).to_be_visible()
+        assert request(service.url,'/progress')[1]['ideas_requested']
         assert 'core_ideas' not in service.state()
         assert request(service.url, '/document/control', {'action':'offer','expected_revision':service.state()['revision'],
             'ideas':[{'id':'I1','title':'先定范围','reason':'用户已明确','sources':['scope']}]})[0] == 200
@@ -255,7 +266,8 @@ def run(work):
             same_host_flow(browser,work / f'same-{width}',{'width':width,'height':height})
         closing_flow(browser, work / 'direct', False)
         closing_flow(browser, work / 'review', True)
-        closing_flow(browser, work / 'followup', True, True)
+        closing_flow(browser, work / 'ideas', False, ideas=True)
+        closing_flow(browser, work / 'followup', True, True, ideas=True)
         auth_flow(browser, work / 'auth')
         pick_flow(browser, work / 'desktop', {'width': 1280, 'height': 720}, '')
         pick_flow(browser, work / 'mobile', {'width': 390, 'height': 844}, 'gpt-6.2-sol')

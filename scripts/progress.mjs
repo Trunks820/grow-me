@@ -21,6 +21,7 @@ export class InterviewProgress {
     this.events = [];
     this.sequence = 0;
     this.planRequested = log?.after(0).some(e => e.kind === 'request_plan') ?? false;
+    this.ideasRequested = log?.after(0).some(e => e.kind === 'request_ideas') ?? false;
     this.status();
   }
   record(event, detail = {}) {
@@ -141,6 +142,7 @@ export class InterviewProgress {
           };
     if (!this.log) this.events.push(e);
     if (kind === 'request_plan') this.planRequested = true;
+    if (kind === 'request_ideas') this.ideasRequested = true;
     this.onUserEvent();
   }
   get gapCheck() {
@@ -171,6 +173,7 @@ export class InterviewProgress {
       revision: tree.revision,
       sequence: this.log?.sequence ?? this.sequence,
       plan_requested: tree.status === 'active' && this.planRequested,
+      ...(tree.status === 'active' && !this.planRequested && this.ideasRequested && { ideas_requested: true }),
       ...(tree.status === 'active' && this.log?.gapCheck ? { gap_check: this.gapCheck } : {}),
       ...(this.gapCheck === 'checking' && tree.status === 'active'
         ? { reviewer: this.log.reviewer ?? { stage: 'discover', ticket: 'initial' } } : {}),

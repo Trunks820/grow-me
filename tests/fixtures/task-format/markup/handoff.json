@@ -22,6 +22,11 @@
         "问题二",
         "问题一"
       ],
+      "open_question_ids": [
+        "0",
+        "2",
+        "1"
+      ],
       "external_effects": [],
       "scope_files": [],
       "tags": []

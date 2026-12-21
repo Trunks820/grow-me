@@ -246,6 +246,7 @@ function manifestPacks(work, questions, decisions, index, errors) {
           checker: index.get(ref)['data-checker'] === 'human' ? 'human' : 'ai'
         })),
         open_questions: questionIds.map(ref => questions.get(ref)),
+        open_question_ids: questionIds,
         decisions: [],
         external_effects: item._text.effects
           .map(parts => normalizeTaskSpace(parts.join('')))
@@ -255,12 +256,13 @@ function manifestPacks(work, questions, decisions, index, errors) {
       }
     };
   });
-  const unassigned = [...questions]
-    .filter(([id]) => !assigned.has(id))
-    .map(([, question]) => question);
+  const unassigned = [...questions.keys()].filter(id => !assigned.has(id));
   const firstRootRecord = packRecords.find(record => !record.pack.depends_on.length);
   if (unassigned.length) {
-    if (firstRootRecord) firstRootRecord.pack.open_questions.push(...unassigned);
+    if (firstRootRecord) {
+      firstRootRecord.pack.open_question_ids.push(...unassigned);
+      firstRootRecord.pack.open_questions.push(...unassigned.map(id => questions.get(id)));
+    }
     else errors.push('Unassigned questions need a work item without dependencies');
   }
   if (firstRootRecord) {
@@ -272,6 +274,7 @@ function manifestPacks(work, questions, decisions, index, errors) {
     pack.decisions = decisionIds.map(ref => publicDecision(decisions.get(ref)));
     // Plans without confirmed answers keep the shared ai-dev-workflow pack shape.
     if (!pack.decisions.length) delete pack.decisions;
+    if (!pack.open_question_ids.length) delete pack.open_question_ids;
     return pack;
   });
   return packs;

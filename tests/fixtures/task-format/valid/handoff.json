@@ -32,6 +32,9 @@
       "open_questions": [
         "邮件 & 短信用哪种？"
       ],
+      "open_question_ids": [
+        "Q1"
+      ],
       "external_effects": [],
       "scope_files": [],
       "tags": []
@@ -55,6 +58,9 @@
       ],
       "open_questions": [
         "谁确认交付日期？"
+      ],
+      "open_question_ids": [
+        "Q2"
       ],
       "external_effects": [],
       "scope_files": [],

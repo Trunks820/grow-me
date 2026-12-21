@@ -213,8 +213,8 @@ test('AC7 final assembly exports ordered packs and question assignments with an 
     project: s.frozen.topic,
     upstream_source: `grow-me session ${s.frozen.session_id} / revision ${s.frozen.revision}`,
     packs: [
-      { id: 'W2', title: '报名后发送一条通知。', goal: '报名后发送一条通知。', depends_on: ['W1'], acceptance_criteria: ['AC2 · 确认 A & B。 只发送一次。 证据：发送日志'], acceptance_details: [{ id: 'AC2', evidence: ['log'], checker: 'ai' }], open_questions: ['邮件 & 短信用哪种？', '谁维护通知模板？'], external_effects: ['写线上数据库：执行 add_xxx', '对外发通知'], ...empty },
-      { id: 'W1', title: '记录报名', goal: '保存报名回执。', depends_on: [], acceptance_criteria: ['AC1 · 报名成功后收到 回执。 证据：消息页截图'], acceptance_details: [{ id: 'AC1', evidence: ['screenshot'], checker: 'ai' }], open_questions: ['几点开始通知？', '谁确认交付日期？'], external_effects: [], ...empty },
+      { id: 'W2', title: '报名后发送一条通知。', goal: '报名后发送一条通知。', depends_on: ['W1'], acceptance_criteria: ['AC2 · 确认 A & B。 只发送一次。 证据：发送日志'], acceptance_details: [{ id: 'AC2', evidence: ['log'], checker: 'ai' }], open_questions: ['邮件 & 短信用哪种？', '谁维护通知模板？'], open_question_ids: ['deferred-b', 'Q1'], external_effects: ['写线上数据库：执行 add_xxx', '对外发通知'], ...empty },
+      { id: 'W1', title: '记录报名', goal: '保存报名回执。', depends_on: [], acceptance_criteria: ['AC1 · 报名成功后收到 回执。 证据：消息页截图'], acceptance_details: [{ id: 'AC1', evidence: ['screenshot'], checker: 'ai' }], open_questions: ['几点开始通知？', '谁确认交付日期？'], open_question_ids: ['deferred~topic-5f855b9a00200025002065f695f4', 'Q2'], external_effects: [], ...empty },
       { id: 'W3', title: '整理操作说明', goal: '整理操作说明', depends_on: [], acceptance_criteria: [], acceptance_details: [], open_questions: [], external_effects: [], ...empty },
       { id: 'W4', title: '核对上线窗口', goal: '核对上线窗口', depends_on: [], acceptance_criteria: [], acceptance_details: [], open_questions: [], external_effects: ['暂无', '没有'], ...empty },
       { id: 'W5', title: '整理回执模板', goal: '整理回执模板', depends_on: [], acceptance_criteria: [], acceptance_details: [], open_questions: [], external_effects: [], ...empty }
@@ -224,6 +224,20 @@ test('AC7 final assembly exports ordered packs and question assignments with an 
   await s.assemble('--existing');
   assert.deepEqual(readFileSync(s.file), finalHtml);
   assert.deepEqual(JSON.parse(readFileSync(s.manifest, 'utf8')), manifest);
+});
+
+test('shared questions keep one source ID and missing setup stays in the acceptance steps', async t => {
+  const s = handoffFixture(t);
+  s.put('plan', 'plan', s.plan.replace('id="W1"', 'id="W1" data-questions="Q1"'));
+  s.put('acceptance', 'acceptance', s.acceptance.replace('报名成功后', '待核实运行命令。报名成功后'));
+  await s.assemble();
+  const { packs } = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  for (const pack of packs.slice(0, 2)) {
+    assert.equal(pack.open_question_ids[pack.open_questions.indexOf('谁维护通知模板？')], 'Q1');
+    assert.ok(!pack.open_questions.some(q => q.includes('运行命令')));
+  }
+  assert.match(packs[1].acceptance_criteria[0], /待核实运行命令/);
+  assert.equal(packs[1].acceptance_details[0].checker, 'ai');
 });
 
 test('confirmed answers reach linked packs verbatim and unlinked answers reach the first root pack', async t => {
@@ -364,7 +378,7 @@ test('localized status, question labels and criterion rows preserve the manifest
 });
 
 // Expected bytes were captured from the original CLIs, with LF in the fixtures. 0.3.2 added evidence tags to the
-// criteria and acceptance_details to the packs; 0.3.3 added the reminder for a handoff without core ideas.
+// criteria and acceptance_details to the packs; handoffs now retain each question ID beside its text.
 const taskFormatFixtures = fileURLToPath(new URL('./fixtures/task-format/', import.meta.url));
 for (const name of readdirSync(taskFormatFixtures).sort()) {
   test(`task format matches the original output for ${name}`, () => {

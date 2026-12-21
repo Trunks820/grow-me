@@ -165,6 +165,7 @@ export async function checkOnce({
     })),
     sequence: activity.sequence,
     plan_requested: activity.plan_requested,
+    ...(activity.ideas_requested && { ideas_requested: true }),
     ...(activity.gap_check ? { gap_check: activity.gap_check } : {}),
     ...(reviewer ? { reviewer: {
       stage: reviewer.stage, host: reviewer.host, tool: reviewer.tool, model: reviewer.model,

@@ -77,6 +77,34 @@ test('a restored review decision gates the only final ideas offer and survives r
   assert.equal((await s.post('/gap-check',{action:'start',expected_revision:1})).status,409);
 });
 
+test('idea opt-in is a browser event, survives a restart and bounds only the AI proposal', async t => {
+  const s=await service(t,tree([node('a',{status:'answered',answer:{option_ids:['b'],text:''}})]));
+  const send=(body,origin=true)=>fetch(s.url+'/document/control',{method:'POST',
+    headers:{'content-type':'application/json',...(origin&&{origin:new URL(s.url).origin})},
+    body:JSON.stringify({expected_session_id:'v2-regression',expected_revision:0,...body})});
+  const check=()=>checkOnce({url:s.url,sessionId:'v2-regression'});
+  assert.equal((await send({action:'offer'})).status,200);
+  assert.equal((await check()).ideas_requested,undefined);
+  assert.equal((await send({action:'request_ideas'},false)).status,403);
+  assert.equal((await send({action:'request_ideas'})).status,200);
+  assert.equal((await send({action:'request_ideas'})).status,409);
+  assert.equal((await send({action:'save'})).status,409);
+  s.url=(await s.start()).url;
+  const receipt=await check();
+  assert.equal(receipt.ideas_requested,true);
+  assert.equal(receipt.status,'ready_for_ai');
+  const idea={id:'I1',title:'保留站内信',reason:'沿用已有渠道',sources:['a']};
+  for(const ideas of [[{...idea,title:'长'.repeat(33)}],[{...idea,reason:'长'.repeat(61)}],
+    Array.from({length:4},(_,i)=>({...idea,id:'I'+i,reason:'长'.repeat(50)}))]){
+    assert.equal((await send({action:'offer',ideas})).status,400);
+    assert.equal((await s.state()).revision,0);
+  }
+  assert.equal((await send({action:'offer',ideas:[idea]})).status,200);
+  const items=[{...idea,title:'用户自己写的'.repeat(20)}];
+  assert.equal((await send({action:'save',expected_revision:1,confirm_ideas:true,items})).status,200);
+  assert.deepEqual((await s.state()).core_ideas.items,items);
+});
+
 test('idea offers require settled evidence and cannot authorize themselves', async t => {
   const s = await service(t, tree([
     node('pending', { status: 'answered', answer: { option_ids: ['a'], deferred: true, text: '' } }),
@@ -1502,9 +1530,14 @@ test('registered ACP review is checked, isolated and bound to a human choice',as
   assert.equal(readFileSync(trace,'utf8'),'one');
   await assert.rejects(invoke([...args,'--dry-run']));
   assert.equal((await s.post('/gap-check',{action:'clear',expected_revision:revision})).status,200);
-  assert.equal((await invoke(check)).status,'ready_for_ai');
+  assert.equal((await invoke(check)).status,'waiting_for_save');
   const current=await s.state();
   assert.equal(current.core_ideas,undefined);
+  const opt=await fetch(s.url+'/document/control',{method:'POST',
+    headers:{'content-type':'application/json',origin:new URL(s.url).origin},
+    body:JSON.stringify({expected_session_id:current.session_id,action:'request_ideas',expected_revision:revision})});
+  assert.equal(opt.status,200);
+  assert.equal((await invoke(check)).ideas_requested,true);
   assert.equal((await s.post('/document/control',{action:'offer',expected_revision:revision,
     ideas:[{id:'I1',title:'交付范围',reason:'按已确认的范围',sources:[current.nodes[0].id]}]})).status,200);
   const done=await invoke(check);
