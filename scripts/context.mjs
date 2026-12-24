@@ -1,7 +1,7 @@
 import { fingerprint } from './document.mjs';
-import { decisionStates, supersededBy } from '../assets/answers.mjs';
+import { decisionStates, isUnclear, supersededBy } from '../assets/answers.mjs';
 import { displayAnswer, chapterIdsByNode } from '../assets/topics.mjs';
-import { recommendationView } from './recommendations.mjs';
+import { recommendationReader } from './recommendations.mjs';
 
 function rephraseIndex(tree) {
   const states = decisionStates(tree.nodes);
@@ -34,8 +34,16 @@ export function gapCheckContext(tree) {
   };
 }
 
+// One answered rephrase can replace a whole unclear question. Keep the original
+// alternatives available for checking coverage, separate from submitted choices.
+function unclearOptions(n) {
+  if (n.input !== 'multi_choice' || n.status !== 'answered' || !isUnclear(n.answer)) return {};
+  return { unclear_options: n.options.map(({ id, label }) => ({ id, label })) };
+}
+
 // A bounded projection, never a second decision record. Explicitly flag abridged answers.
 export function interviewContext(tree) {
+  const recommendation = recommendationReader(tree);
   const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
   const chapterByNode = chapterIdsByNode(tree);
   const rephraseMeta = rephraseIndex(tree);
@@ -58,14 +66,18 @@ export function interviewContext(tree) {
     })),
     earlier_decisions: tree.nodes
       .filter(n => n.round < tree.current_round)
-      .map(n => ({
-        id: n.id,
-        question: clip(n.question, 60),
-        question_abridged: n.question.length > 60,
-        summary: clip(displayAnswer(n), 160),
-        abridged: displayAnswer(n).length > 160,
-        ...rephraseMeta(n)
-      })),
+      .map(n => {
+        const answer = displayAnswer(n);
+        return {
+          id: n.id,
+          question: clip(n.question, 60),
+          question_abridged: n.question.length > 60,
+          summary: clip(answer, 160),
+          abridged: answer.length > 160,
+          ...unclearOptions(n),
+          ...rephraseMeta(n)
+        };
+      }),
     recent_answers: tree.nodes
       .filter(n => n.round === tree.current_round)
       .map(n => ({
@@ -77,8 +89,9 @@ export function interviewContext(tree) {
         chapter_id: chapterByNode.get(n.id),
         ...rephraseMeta(n),
         answer: n.answer,
+        ...unclearOptions(n),
         selected_options: n.options.filter(o => n.answer?.option_ids.includes(o.id)),
-        recommendation: recommendationView(tree, n)
+        recommendation: recommendation(n)
       })),
     review_ids: tree.nodes.filter(n => n.status === 'needs_review').map(n => n.id),
     next_action:

@@ -175,6 +175,7 @@ export class InterviewProgress {
       plan_requested: tree.status === 'active' && this.planRequested,
       ...(tree.status === 'active' && !this.planRequested && this.ideasRequested && { ideas_requested: true }),
       ...(tree.status === 'active' && this.log?.gapCheck ? { gap_check: this.gapCheck } : {}),
+      ...(this.log?.gapTiming && { gap_timing: this.log.gapTiming }),
       ...(this.gapCheck === 'checking' && tree.status === 'active'
         ? { reviewer: this.log.reviewer ?? { stage: 'discover', ticket: 'initial' } } : {}),
       stage: offered

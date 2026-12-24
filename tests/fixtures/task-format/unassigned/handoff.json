@@ -1,6 +1,8 @@
 {
   "valid": false,
   "errors": [
+    "W2 工作包依赖成环，请核对 data-depends。",
+    "W1 工作包依赖成环，请核对 data-depends。",
     "Unassigned questions need a work item without dependencies"
   ],
   "requirements": 1,

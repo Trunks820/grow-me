@@ -211,10 +211,10 @@ export function selectionValid(node, answer) {
 }
 
 // Preserve the original encoding and append only the active unresolved flag.
-export function recommendationBasis(tree, sourceIds) {
+export function recommendationBasis(tree, sourceIds, byId) {
   return JSON.stringify(
     sourceIds.map(id => {
-      const answer = tree.nodes.find(n => n.id === id)?.answer;
+      const answer = (byId ? byId.get(id) : tree.nodes.find(n => n.id === id))?.answer;
       return {
         id,
         answer: answer

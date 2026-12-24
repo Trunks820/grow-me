@@ -25,6 +25,9 @@ const relations = [
   ['criteria', new Set(['criterion'])],
   ['constraints', new Set(['constraint'])],
   ['depends', workKinds],
+  ['needs', workKinds],
+  ['setup', new Set(['setup'])],
+  ['replaces', new Set(['decision'])],
   ['questions', new Set(['question'])],
   ['decisions', new Set(['decision'])],
   ['superseded-by', new Set(['decision'])],
@@ -95,7 +98,7 @@ function readRecord(html) {
       }
       if (visible && field !== 'effects' && Object.hasOwn(attrs, 'data-kind')) {
         attrs._text = {
-          body: [], title: [], goal: [], status: [], effects: [], question: [], choice: [], answer: [], followup: [],
+          body: [], title: [], goal: [], check: [], status: [], effects: [], question: [], choice: [], answer: [], followup: [],
           from: [], to: [], why: []
         };
         attrs._chapterAnchor = chapterAnchor;
@@ -135,6 +138,7 @@ function readRecord(html) {
           field = attrs['data-field'];
         } else if (workKinds.has(kind(owner))) {
           if (attrs['data-field'] === 'goal') field = 'goal';
+          else if (attrs['data-field'] === 'check') field = 'check';
           else if (field === 'body' && headings.has(tag) && !text(owner, 'title')) field = 'title';
         } else if (field === 'body' && !text(owner, 'title') && (headings.has(tag) || tag === 'th')) {
           field = 'name';
@@ -208,11 +212,92 @@ function decisionMatches(expected, actual) {
   return true;
 }
 
-function manifestPacks(work, questions, decisions, index, errors) {
+// Final checks belong to the package that can actually run them. Preserve
+// explicit assignments. Never make an upstream package prove a later result.
+function handoffScopes(work, index, errors) {
+  const globals = [];
+  const owners = new Map();
+  const assigned = new Set();
+  const scopes = new Map();
+  const predecessors = new Map();
+  for (const item of work) {
+    const prior = new Set(refs(item, 'depends'));
+    for (const id of prior) for (const dep of refs(index.get(id), 'depends')) prior.add(dep);
+    if (prior.has(item.id)) errors.push(item.id + ' 工作包依赖成环，请核对 data-depends。');
+    predecessors.set(item.id, prior);
+    const criteria = new Set(refs(item, 'criteria'));
+    const requirements = new Set(refs(item, 'requirements'));
+    for (const id of criteria) {
+      assigned.add(id);
+      for (const ref of refs(index.get(id), 'requirements')) requirements.add(ref);
+    }
+    for (const ref of requirements) {
+      if (!owners.has(ref)) owners.set(ref, new Set());
+      owners.get(ref).add(item.id);
+    }
+    scopes.set(item.id, { criteria, requirements });
+  }
+  for (const entry of index.values()) {
+    if (kind(entry) === 'constraint' && entry['data-global'] === 'true') globals.push(entry.id);
+    if (kind(entry) !== 'criterion' || entry['data-final'] !== 'true' || assigned.has(entry.id)) continue;
+    const required = refs(entry, 'requirements');
+    const candidates = new Set([...refs(entry, 'needs'), ...required.flatMap(ref => [...(owners.get(ref) ?? [])])]);
+    const downstream = [...candidates].filter(id =>
+      [...candidates].every(other => other === id || predecessors.get(id).has(other)));
+    if (downstream.length !== 1) {
+      errors.push(entry.id + ' 最终验收无法确定执行包，请在负责联验的工作包 data-criteria 中明确引用。');
+      continue;
+    }
+    const scope = scopes.get(downstream[0]);
+    scope.criteria.add(entry.id);
+    for (const ref of required) scope.requirements.add(ref);
+  }
+  for (const item of work) {
+    const scope = scopes.get(item.id);
+    for (const id of scope.criteria) {
+      const criterion = index.get(id);
+      const needs = new Set(refs(criterion, 'needs'));
+      if (criterion['data-final'] === 'true')
+        for (const ref of refs(criterion, 'requirements'))
+          for (const owner of owners.get(ref) ?? []) needs.add(owner);
+      for (const dep of needs)
+        if (dep !== item.id && !predecessors.get(item.id).has(dep))
+          errors.push(item.id + ' 无法验 ' + id + '，需要 ' + dep + '。把验收移到联验包或补齐真实依赖。');
+    }
+    const constraints = new Set(refs(item, 'constraints'));
+    for (const id of [...scope.criteria, ...scope.requirements]) {
+      for (const ref of refs(index.get(id), 'constraints')) constraints.add(ref);
+    }
+    for (const id of globals) constraints.add(id);
+    scope.constraints = constraints;
+    scope.behaviors = [...constraints].map(id => {
+      const body = text(index.get(id), 'body');
+      if (!body) errors.push(id + ': missing readable constraint');
+      return id + ' · ' + body;
+    });
+  }
+  return scopes;
+}
+
+function manifestPacks(work, questions, decisions, index, errors, warnings) {
+  const scopes = handoffScopes(work, index, errors);
+  // Preserve the frozen interview. Only explicit, sourced revisions retire answers.
+  const retired = new Set([...index.values()].flatMap(entry => refs(entry, 'replaces')));
+  for (const entry of index.values()) {
+    const old = refs(entry, 'replaces');
+    if (old.length && (!['requirement', 'constraint'].includes(kind(entry)) ||
+        !refs(entry, 'sources').length || !text(entry, 'body')))
+      errors.push(entry.id + ' 替换旧决定须在需求或约束上写清现行规则，用 data-sources 引用新决定。');
+    if (old.length && ![...scopes.values()].some(s => s.requirements.has(entry.id) || s.constraints.has(entry.id)))
+      errors.push(entry.id + ' 现行规则未关联开发任务，无法替换旧决定。');
+    if (kind(entry) === 'idea') continue; // Frozen provenance, not a package instruction.
+    for (const id of [...refs(entry, 'sources'), ...refs(entry, 'decisions')])
+      if (retired.has(id)) errors.push(entry.id + ' 仍引用历史决定 ' + id + '，请改用现行决定。');
+  }
   const assigned = new Set();
   const decided = new Set();
   const includeDecision = (seenInPack, decisionIds, ref) => {
-    if (seenInPack.has(ref) || !decisions.has(ref)) return;
+    if (seenInPack.has(ref) || !decisions.has(ref) || retired.has(ref)) return;
     seenInPack.add(ref);
     decisionIds.push(ref);
     decided.add(ref);
@@ -220,28 +305,40 @@ function manifestPacks(work, questions, decisions, index, errors) {
       includeDecision(seenInPack, decisionIds, nextRef);
   };
   const packRecords = work.map(item => {
+    const { criteria, requirements, constraints, behaviors } = scopes.get(item.id);
     const body = text(item, 'body');
     const title = text(item, 'title') || body || text(item, 'goal');
-    const goal = text(item, 'goal') || body || title;
+    const objective = text(item, 'goal') || body || title;
+    const check = text(item, 'check');
+    const goal = check && objective ? objective + '\n实施前核实：' + check : objective;
     if (!goal) errors.push(`${item.id}: missing readable work title or goal`);
     const questionIds = [...new Set(refs(item, 'questions'))];
     for (const id of questionIds) assigned.add(id);
     const decisionIds = [];
     const seenInPack = new Set();
     for (const ref of refs(item, 'decisions')) includeDecision(seenInPack, decisionIds, ref);
+    for (const id of [...requirements, ...constraints, ...criteria]) {
+      const entry = index.get(id);
+      for (const ref of refs(entry, 'sources')) includeDecision(seenInPack, decisionIds, ref);
+      if (kind(entry) === 'requirement' && refs(entry, 'replaces').length)
+        behaviors.push(id + ' · 现行规则 ' + text(entry, 'body'));
+    }
     return {
-      seenInPack,
       decisionIds,
       pack: {
         id: item.id,
         title,
         goal,
         depends_on: refs(item, 'depends'),
-        acceptance_criteria: refs(item, 'criteria').map(
-          ref => `${ref} · ${text(index.get(ref), 'body')}`
-        ),
-        acceptance_details: refs(item, 'criteria').map(ref => ({
+        ...(behaviors.length && { preserve_behaviors: behaviors }),
+        acceptance_criteria: [...criteria].map(ref => {
+          const entry = index.get(ref);
+          const setup = refs(entry, 'setup').map(id => text(index.get(id), 'body'));
+          return ref + ' · ' + (setup.length ? '准备：' + setup.join(' ') + ' ' : '') + text(entry, 'body');
+        }),
+        acceptance_details: [...criteria].map(ref => ({
           id: ref,
+          ...(index.get(ref)['data-final'] === 'true' && { final: true }),
           evidence: index.get(ref)._evidence.map(({ type }) => type),
           checker: index.get(ref)['data-checker'] === 'human' ? 'human' : 'ai'
         })),
@@ -265,11 +362,9 @@ function manifestPacks(work, questions, decisions, index, errors) {
     }
     else errors.push('Unassigned questions need a work item without dependencies');
   }
-  if (firstRootRecord) {
-    for (const id of decisions.keys()) {
-      if (!decided.has(id)) includeDecision(firstRootRecord.seenInPack, firstRootRecord.decisionIds, id);
-    }
-  }
+  for (const id of decisions.keys())
+    if (!decided.has(id) && !retired.has(id))
+      warnings.push(id + ' 未关联任务，仅保留在访谈。影响业务时请补 data-sources 或 data-decisions。');
   const packs = packRecords.map(({ pack, decisionIds }) => {
     pack.decisions = decisionIds.map(ref => publicDecision(decisions.get(ref)));
     // Plans without confirmed answers keep the shared ai-dev-workflow pack shape.
@@ -326,6 +421,7 @@ export function validateTask(
             errors.push(`${name}: wrong reference type ${ref}`);
         }
       }
+      if (kind(entry) === 'setup' && !text(entry, 'body')) errors.push(name + ' 缺少验收准备说明');
       if (kind(entry) === 'criterion') {
         if (!refs(entry, 'requirements').length) errors.push(`${name}: missing requirement source`);
         if (!statuses.has(entry._statusAttribute ?? text(entry, 'status')))
@@ -344,6 +440,8 @@ export function validateTask(
         }
         // Quoted text and the user's own choices and words are not the writer's vague wording.
         let plain = text(entry, 'body').replace(quoted, ' ');
+        if (handoff && /(?:紧接|接着|沿用|同|延续|继续)(?:上一步|上一条|上条|上例|前一项)|同上|如上所述/.test(plain))
+          warnings.push(name + ' 依赖上文，补全起点或用 data-setup 引用公共准备。');
         for (const phrase of userPhrases) plain = plain.replaceAll(phrase, ' ');
         for (const word of vagueWords.filter(word => plain.includes(word)))
           warnings.push(`${name} 用了「${word}」：换成看得见的结果，比如具体的文字、数字或状态`);
@@ -388,18 +486,19 @@ export function validateTask(
   );
   const criteria = entries.filter(entry => kind(entry) === 'criterion');
   const work = entries.filter(entry => workKinds.has(kind(entry)));
+  const mapped = new Set(work.flatMap(item => refs(item, 'criteria')));
+  const planned = new Set(work.flatMap(item => refs(item, 'requirements')));
+  const covered = new Set();
+  for (const criterion of criteria) {
+    for (const ref of refs(criterion, 'requirements')) {
+      covered.add(ref);
+      if (mapped.has(entryId(criterion))) planned.add(ref);
+    }
+  }
   for (const requirement of requirements) {
     const name = entryId(requirement);
-    const covered = criteria.filter(criterion => refs(criterion, 'requirements').includes(name));
-    if (!covered.length) errors.push(`${name ?? 'None'}: missing acceptance coverage`);
-    if (
-      work.length &&
-      !work.some(
-        item =>
-          refs(item, 'requirements').includes(name) ||
-          covered.some(criterion => refs(item, 'criteria').includes(entryId(criterion)))
-      )
-    ) {
+    if (!covered.has(name)) errors.push(`${name ?? 'None'}: missing acceptance coverage`);
+    if (work.length && !planned.has(name)) {
       errors.push(`${name ?? 'None'}: missing plan coverage`);
     }
   }
@@ -408,7 +507,7 @@ export function validateTask(
     if (
       work.length &&
       criterion['data-final'] !== 'true' &&
-      !work.some(item => refs(item, 'criteria').includes(name))
+      !mapped.has(name)
     ) {
       errors.push(`${name ?? 'None'}: missing work-item mapping`);
     }
@@ -418,10 +517,16 @@ export function validateTask(
       errors.push(`${id}: missing or changed frozen question`);
   }
   const coreIdeas = readCoreIdeas(entries, errors);
+  const checked = new Set(criteria.flatMap(c => refs(c, 'constraints')));
+  for (const rule of entries.filter(e => kind(e) === 'constraint' && !checked.has(e.id))) {
+    if (rule['data-verify'] === 'true') errors.push(rule.id + ' 关键约束缺少验收，请在对应验收上补 data-constraints。');
+    else if (handoff && (expectedDecisions || rule['data-global'] === 'true') && rule['data-verify'] !== 'false')
+      warnings.push(rule.id + ' 未直接关联验收，核对是否有必须保留的行为。');
+  }
   if (handoff && !coreIdeas && !expectedDecisions)
     warnings.push('没有核心想法：设计方案开头可以写 3–5 条（见写作指引），loop 会把它们带进每个包的任务书');
   const packs =
-    handoff && !errors.length ? manifestPacks(work, questions, decisions, index, errors) : null;
+    handoff && !errors.length ? manifestPacks(work, questions, decisions, index, errors, warnings) : null;
   return {
     valid: !errors.length,
     errors: [...new Set(errors)],

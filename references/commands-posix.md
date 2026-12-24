@@ -5,7 +5,7 @@
 ```sh
 node "<skill>/scripts/start.mjs" --state "<workspace>/tree.json" --session "<UUID>" --document "<workspace>/task.html"
 node "<skill>/scripts/check.mjs" --url "http://127.0.0.1:<port>" --session "<UUID>"
-curl --silent --show-error --fail-with-body --max-time 3 "http://127.0.0.1:<port>/state"
+# 仅当回执缺少 context 时取摘要。只有需核对原话时才另取 /state 并筛出相关节点。
 curl --silent --show-error --fail-with-body --max-time 3 "http://127.0.0.1:<port>/context"
 curl --silent --show-error --fail-with-body --max-time 3 -H 'Content-Type: application/json' --data-binary "@<workspace>/request.json" "http://127.0.0.1:<port>/round"
 node "<skill>/scripts/validate-task.mjs" "<workspace>/task.html"
@@ -14,9 +14,9 @@ node "<skill>/scripts/read-task.mjs" "<workspace>/task.html"
 
 请求带已核对的 `expected_session_id` 和候选读取时的 `expected_revision`。
 
-**A. 宿主后台命令结束能唤回 AI**：发布一轮或 offer 后，用宿主后台运行 `node "<skill>/scripts/check.mjs" --url "http://127.0.0.1:<port>" --session "<UUID>" --wait`，然后结束本条回复。空闲到期自动续等，收到用户事件才正常返回。
+**A. 宿主后台命令结束能唤回 AI**。发布一轮或 offer 后，用宿主后台运行 `node "<skill>/scripts/check.mjs" --url "http://127.0.0.1:<port>" --session "<UUID>" --brief --wait`，然后结束本条回复。空闲到期自动续等，查漏选人时继续等用户确认。查漏运行使用[自带心跳](gap-check.md)。
 
-**B. 做不到**：在本条回复内，每约 10 秒重复上面的普通 `check.mjs`，直到收到用户事件。
+**B. 做不到后台唤回**：本条回复内执行上面的 `--wait` 命令，等待同一进程返回。只有无法保持进程时才每约 10 秒短查。输出仅当前助手可见时可加 `--with-context`，回执已有 `context` 时省去单独获取 `/context`。
 
 服务退出后：
 

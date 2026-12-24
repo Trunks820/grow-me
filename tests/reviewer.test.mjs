@@ -160,7 +160,8 @@ test('reviewer --run sends one ACP prompt and removes its private folder on succ
   for(const STOP of ['end_turn','max_tokens']){
     reviewer={stage:'ready',ticket:'t',host:'cursor',explicitHost:'cursor',tool:'local-test',model:'default',fingerprint:selection.fingerprint};
     const args=[fileURLToPath(new URL('../scripts/reviewer.mjs',import.meta.url)),'--run','--session','s','--revision','1',
-      '--reviewer','local-test','--reviewer-model','default','--url','http://127.0.0.1:'+server.address().port];
+      '--reviewer','local-test','--reviewer-model','default','--instance','test','--ticket',reviewer.ticket,
+      '--url','http://127.0.0.1:'+server.address().port];
     const task=promisify(execFile)(process.execPath,args,{cwd:root,env:{...process.env,STOP},timeout:20000});
     task.child.stdin.end('test material');
     if(STOP==='end_turn')assert.equal(JSON.parse((await task).stdout).review,'checked');

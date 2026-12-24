@@ -23,7 +23,15 @@ Root status is `active` or `complete`. Node status is `pending` (待答), `answe
 
 Every v2 initial/follow-up question has a nonblank `rationale` explaining the decision it controls. No generated default reason is inserted by the service. Recommendations are optional `recommendation: {option_ids, reason, source_ids, source_digest?}`. IDs must belong to this question; source_ids must name earlier submitted answers. Sources need not become depends_on links or change tree shape.
 
-收到 `unclear: true`，或用户在选择题补充框里反问、拿不准、说没看懂时，下一轮解释清楚后再问一遍，保留原来要决定的事。给新题一个新 ID，填 `rephrases: "<旧题 id>"`，并把该旧题 ID 一并列入 `depends_on`。同一句题目不能原样再问；不得对用户已明确拍板的自写决定滥用 `rephrases`。用户选择先出方案时按保存流程走。发布时，`rephrases` 必须指向之前存在且标为 `unclear: true` 的题，或用户写了补充文字的非待定选择题。这个字段记录新题从哪道题换问/追问而来：若旧题标为 `unclear: true`（即使带暂选）或未勾选项只写了字，新题经用户确认后替换旧句；若旧题为普通确认且勾过选项，旧决定保留原样，由渲染与校验代码注明冲突处以追问定案为准并在任务包里自动带出对应定案。新题可以沿用旧题所属的章节。
+**先判断还缺哪个决定，再选追问方式。** 结合题意、已选项、补充原话和前文判断，不按问号、语气或是否填了补充框触发。用户选择先出方案时走保存流程，`deferred: true` 保持待定。
+
+- **决定仍成立**。「选 A，代码放哪？」直接说明落点。「我说的是员工端！」先纠正角色，检查已选方案是否仍适用。兼容就保留原选择，不重问。回答「你觉得呢」时给建议和理由，不把建议写成用户决定。没勾选但自写决定清楚的同样沿用。
+- **原决定还没解决**。`unclear: true`（即使有暂选）、原话确实表示拿不准，或补充条件与所选项实质冲突时，先解释具体差异，再只问影响选择的那一点。例如「选 A，前提是能撤回」应先核实 A 能否撤回；能就保留，不能才问用户如何取舍。用户明确改口且新意图已清楚时，按已有修改和复核流程处理，不代改答案。
+- **出现独立的新取舍**。用普通新题，只在确有依赖时用 `depends_on`，不用 `rephrases` 替换原决定。
+
+`rephrases` 只用于澄清原题未解决的取舍。旧题须为 `unclear: true` 或写了补充文字的非待定选择题。换问时保留已明确的范围，用更具体的场景解释差异。拆开澄清原题时，各题用新 ID，分别填 `rephrases: "<旧题 id>"` 并在 `depends_on` 中列出旧题，可沿用原章节。其他题型确需澄清时按普通新题处理。
+
+“没看懂”的多选题在 `recent_answers` 或 `earlier_decisions` 中保留 `unclear_options`（原选项，非答案）。任一换问提交即可让旧题变为 `replaced`。收尾前沿 `rephrases` 核对原题涉及的业务结果，只补问仍会改变范围或验收的缺口，别逐个选项重问。用户要求先出方案时，未覆盖的取舍保留为未决。
 
 出题时给每个选项配一句用户选中后麻薯说的话，写在选项的 `reply`。文本题和多选题可以在题目上写一句通用的 `reply`。像朋友接话，25 字左右（1–40 字），别复述选项，别写成用户已经作出的承诺。字段可省略，已有文件可以直接用。`reply` 不计入 `source_digest`。
 
@@ -31,7 +39,7 @@ Every v2 initial/follow-up question has a nonblank `rationale` explaining the de
 
 GET /guidance and /context derive recommendation freshness without changing the tree. A source in review or a changed answer makes advice stale and hides its option IDs; the actual user selection is never overwritten. Source round and quoted answer come from the original tree. Rationale, advice and inferred content are AI metadata, not user confirmation; only selected IDs/notes are the answer. Render as text, not HTML.
 
-The current conversation authors each next round, ordinarily 3–5 questions with a soft count. Published candidates keep the revision captured before generation.
+The current conversation authors each next round. Ask only unresolved, independent decisions, with no minimum count. If none remain, follow the normal offer flow. Published candidates keep the revision captured before generation.
 
 ## Upstream changes and review
 
@@ -52,7 +60,7 @@ Changing A's answer marks every transitive downstream node `needs_review`, inclu
 
 All POST table payloads below also require `expected_session_id`. JSON request bodies use `Content-Type: application/json`. The UI uses the exact printed `http://127.0.0.1:<port>` origin. The service accepts no foreign browser origin and exposes no CORS policy.
 
-Any unresolved `needs_review`, including an old node outside the requested round, holds `/wait` pending and blocks `/round`. After receiving an answer batch, reread `/context` and check `/state` for `answer.deferred` and `answer.unclear`, including earlier rounds. `selected_options` on either lists tentative selections. Rephrase unanswered unclear decisions in the next round. Continue past deferred questions.
+Any unresolved `needs_review`, including an old node outside the requested round, holds `/wait` pending and blocks `/round`. Use the current check receipt's `context`, or GET `/context` if absent. Match `source.session_id` and `source.revision` to the verified receipt. Check `decision` across all rounds. Selections on deferred or unclear answers are tentative. Clarify unresolved unclear decisions and continue past deferred ones.
 
 Discover user events with `scripts/check.mjs` as described in [runtime](runtime.md), not with `/wait` or a curl GET. For an opted-in gap check, follow [gap check](gap-check.md). The page's own endpoints, gap-check service states, timing, leases and recovery internals are in the [service reference](service-reference.md); read it only when diagnosing the service.
 

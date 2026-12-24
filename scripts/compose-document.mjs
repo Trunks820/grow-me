@@ -1,12 +1,15 @@
 import { isMain } from './entry.mjs';
-import { readFileSync, writeFileSync, readdirSync, renameSync, mkdirSync, rmSync } from 'node:fs';
+import { bindReader, readerAssets } from './loop-progress.mjs';
+import { localUrl } from './runtime-client.mjs';
+import { existsSync, readFileSync, writeFileSync, readdirSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { isConfirmed, isDeferred } from '../assets/answers.mjs';
 import { chapterAnchor } from '../assets/topics.mjs';
 import { validateDocument } from './document.mjs';
 import { ideasCard as frozenIdeasCard } from './ideas.mjs';
 import { readTaskHtml } from './read-task.mjs';
-import { CORE_IDEAS_NODE, expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { CORE_IDEAS_NODE, renderChapter, expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
 import { hasHtmlDecisionContract, taskDefinitions, validateTask } from './validate-task.mjs';
 
 const escape = value =>
@@ -171,7 +174,10 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   const started = new Date(status.started_at ?? Date.now());
   const generatedAt = started.toISOString();
   const local = localStamp(started);
+  // Embed the reading aids only once, in the portable final HTML.
   const values = {
+    MAPCSS: preview ? '' : readerAssets('css'),
+    MAPJS: preview ? '' : readerAssets('js'),
     TITLE: escape(design?.title ?? tree?.topic ?? '需求梳理记录'),
     REVISION: 'source-' + status.source.revision,
     UPDATED: escape(design?.updated ?? local.day),
@@ -182,6 +188,7 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
     POSITION: escape(design?.position ?? (preview ? '文档生成中，尚未完成最终校验。' : '全文已组装，验收状态以正文为准。')),
     NEXT: escape(design?.next ?? (preview ? '可从树上的成熟果子打开已完成主题。' : '阅读方案、开发清单与验收标准。')),
     PENDINGTITLE: pendingTitle,
+    PENDINGHIDDEN: pendingCount || decisions.trim() ? '' : ' hidden',
     PENDINGSUMMARY: pendingCount ? '<a href="#decisions">查看待定事项</a>' : '目前没有列出的待定事项。',
     PREVIEWNOTE: preview ? '<p class="small">章节预览。全文校验通过后可以生成任务包。</p>' : '',
     DECISIONS: decisions || '<p>目前没有列出的待定事项。</p>',
@@ -251,40 +258,67 @@ function validateHandoff(file, tree, jobId) {
   };
 }
 
-async function main() {
-  const args = process.argv.slice(2),
-    value = name => args[args.indexOf(name) + 1];
-  if (args.includes('--help') || !args.includes('--context')) {
-    console.log(
-      'node compose-document.mjs --context status.json --tree tree.json (--parts <dir> [--preview] | --existing) [--url http://127.0.0.1:PORT]\nParts carry source, view, html and, for chapters, chapter_id. Final validation exports task.manifest.json. --existing validates and exports the maintained HTML in place. After final checks, post action ready.'
-    );
-    return;
-  }
+export function publishChapter({ context, tree, parts, chapter, title, explanation, url }) {
+  if (!chapter || !url || !parts) throw Error('单章发布需要 --chapter、--parts 和 --url');
+  return assemble({ context, tree, parts, chapter, title, explanation, url, preview: true });
+}
+
+async function assemble({ context, tree: treePath, parts: partDir, chapter, title, explanation, url, preview, existing }) {
   const started = performance.now(),
-    status = JSON.parse(readFileSync(value('--context'), 'utf8')),
-    tree = JSON.parse(readFileSync(value('--tree'), 'utf8')),
-    preview = args.includes('--preview'),
-    existing = args.includes('--existing');
+    status = JSON.parse(readFileSync(context, 'utf8')),
+    tree = JSON.parse(readFileSync(treePath, 'utf8'));
   if (!status.job_id || !['requested', 'generating'].includes(status.phase))
     throw Error('需要当前冻结访谈的生成任务');
-  if (existing && (preview || args.includes('--parts')))
-    throw Error('--existing 单独用于校验已有全文');
+  if (existing && (preview || partDir)) throw Error('--existing 单独用于校验已有全文');
+  if (url) url = localUrl(url);
   const checkCurrent = async () => {
-    const response = await fetch(value('--url') + '/document/status');
+    const response = await fetch(url + '/document/status', { redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw Error('无法核对当前生成任务');
     const current = await response.json();
     if (
-      current.job_id !== status.job_id ||
-      current.phase !== 'generating' ||
-      current.source.digest !== status.source.digest ||
-      current.source.document_file !== status.source.document_file
-    )
-      throw Error('生成任务已过期，未写入文件');
+      current.job_id !== status.job_id || current.phase !== 'generating' ||
+      ['session_id', 'revision', 'digest', 'document_file'].some(key => current.source[key] !== status.source[key]) ||
+      !isDeepStrictEqual(current.source.chapters, status.source.chapters)
+    ) throw Error('生成任务已过期，未写入文件');
     return current;
   };
-  const online = args.includes('--url');
+  const incoming = chapter ? renderChapter(status, tree, chapter, explanation, { title }) : null;
+  // Serialize all preview writers, including the legacy command. Finals use a separate destination.
+  const write = () => writeDocument({ started, status, tree, incoming, partDir, existing, preview, url, checkCurrent });
+  if (!preview) return write();
+  const lock = status.source.document_file + '.compose.lock';
+  mkdirSync(dirname(lock), { recursive: true });
+  try {
+    writeFileSync(lock, String(process.pid), { flag: 'wx' });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw Error('请核对锁文件中的写入进程 PID。若仍在运行请等待，确认已退出且无其他写入后移走残留锁再重试：' + lock);
+    throw error;
+  }
+  try {
+    return await write();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+// A Windows file scanner or reader can briefly hold a destination open. Never retry a POST.
+async function replaceFile(temp, file, checkCurrent) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(temp, file);
+      return;
+    } catch (error) {
+      if (process.platform !== 'win32' || attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 25 * 2 ** attempt));
+      if (checkCurrent) await checkCurrent();
+    }
+  }
+}
+
+async function writeDocument({ started, status, tree, incoming, partDir, existing, preview, url, checkCurrent }) {
+  const online = !!url;
   let current = online && preview ? await checkCurrent() : null;
-  const partDir = value('--parts');
+  if (incoming) mkdirSync(partDir, { recursive: true });
   const files = existing ? [] : readdirSync(partDir).filter(name => name.endsWith('.json'));
   const parts = files.map(name => {
     try {
@@ -293,6 +327,29 @@ async function main() {
       throw partError(name, error instanceof SyntaxError ? 'JSON 格式无效' : '无法读取文件');
     }
   });
+  const publishedBefore = new Set(current?.chapters.filter(c => c.status === 'ready').map(c => c.id));
+  let partFile;
+  if (incoming) {
+    const id = incoming.chapter_id;
+    const saved = parts.find(p => p?.view === 'chapter' && p.chapter_id === id);
+    if (saved && !isDeepStrictEqual(saved, incoming)) throw Error('该章分片已存在且内容不同，未覆盖');
+    if (!saved) {
+      if (publishedBefore.has(id)) throw Error('已发布章节缺失原分片，请恢复本任务的分片');
+      const index = status.source.chapters.findIndex(c => c.id === id);
+      const name = `chapter-${index + 1}.json`;
+      if (files.some(f => f.toLowerCase() === name)) throw Error('分片名称已占用：' + name);
+      partFile = resolve(partDir, name);
+      files.push(name);
+      parts.push(incoming);
+    }
+    const included = new Set(parts.filter(p => p?.view === 'chapter').map(p => p.chapter_id));
+    for (const prior of publishedBefore) {
+      if (!included.has(prior)) throw Error('请沿用含全部已发布章节的分片目录');
+    }
+    for (const other of included) {
+      if (other !== id && !publishedBefore.has(other)) throw Error('请先完成上一章的发布：' + other);
+    }
+  }
   const result = existing
     ? { views: [], ready_chapters: [] }
     : composeDocument(status, parts, { preview, tree, files });
@@ -307,46 +364,67 @@ async function main() {
   try {
     if (!existing) writeFileSync(temp, result.html, 'utf8');
     if (preview) {
-      for (const id of result.ready_chapters)
-        validateDocument(temp, tree, status.job_id, { partial: true, chapterId: id });
+      if (result.ready_chapters.length) validateDocument(temp, tree, status.job_id, {
+        partial: true, chapterId: result.ready_chapters[0], alsoReady: result.ready_chapters.slice(1)
+      });
     } else {
       const handoff = validateHandoff(existing ? file : temp, tree, status.job_id);
       const { manifest } = handoff;
+      if (!existing) writeFileSync(temp, bindReader(result.html, manifest), 'utf8');
       if (online) current = await checkCurrent();
       if (current?.reviewer_preference) manifest.reviewer_preference = current.reviewer_preference;
       acceptanceWarnings = handoff.warnings;
       writeFileSync(manifestTemp, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
       if (online) current = await checkCurrent();
     }
-    if (!existing) renameSync(temp, file);
-    if (!preview) renameSync(manifestTemp, manifestFile);
+    if (incoming) {
+      current = await checkCurrent();
+      if (partFile) {
+        const staged = partFile + '.' + process.pid + '.tmp';
+        try {
+          writeFileSync(staged, JSON.stringify(incoming, null, 2) + '\n', 'utf8');
+          if (existsSync(partFile)) throw Error('分片名称已占用：' + basename(partFile));
+          renameSync(staged, partFile);
+        } finally {
+          rmSync(staged, { force: true });
+        }
+      }
+    }
+    if (incoming && publishedBefore.has(incoming.chapter_id) && existsSync(file)) {
+      validateDocument(file, tree, status.job_id, { partial: true, chapterId: incoming.chapter_id });
+    } else if (!existing) {
+      await replaceFile(temp, file, online && checkCurrent);
+    }
+    if (!preview) await replaceFile(manifestTemp, manifestFile, online && checkCurrent);
   } catch (error) {
     throw Error('组装校验失败：' + error.message);
   } finally {
     if (!existing) rmSync(temp, { force: true });
     if (!preview) rmSync(manifestTemp, { force: true });
   }
-  const publishedBefore = new Set(
-      current?.chapters.filter(c => c.status === 'ready').map(c => c.id)
-    ),
-    newlyPublished = [],
+  const newlyPublished = [],
     warnings = [...acceptanceWarnings];
   try {
     if (online)
-      for (const id of preview ? result.ready_chapters : []) {
-        const response = await fetch(value('--url') + '/document/control', {
+      for (const id of incoming ? [incoming.chapter_id] : preview ? result.ready_chapters : []) {
+        if (incoming && publishedBefore.has(id)) continue;
+        const response = await fetch(url + '/document/control', {
           method: 'POST',
+          redirect: 'error', signal: AbortSignal.timeout(15000),
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             action: 'chapter',
             expected_session_id: status.source.session_id,
             expected_revision: status.source.revision,
             job_id: status.job_id,
-            chapter_id: id
+            chapter_id: id,
+            ...(incoming && { refresh_readable: true })
           })
         });
         if (!response.ok) throw Error('章节发布失败：' + response.status);
         current = await response.json();
+        if (current.job_id !== status.job_id || !current.chapters.some(c => c.id === id && c.status === 'ready'))
+          throw Error('章节发布结果未确认，请先核对当前任务');
         if (!publishedBefore.has(id)) newlyPublished.push(id);
       }
   } finally {
@@ -356,22 +434,50 @@ async function main() {
       console.error(warning);
     }
   }
-  console.log(
-    JSON.stringify({
-      file,
-      preview,
-      ...(!preview && { manifest_file: manifestFile }),
-      views: result.views,
-      ready_chapters: result.ready_chapters,
-      newly_published_chapters: newlyPublished,
-      chapter_timings:
-        current?.chapters.map(({ id, first_published_at }) => ({ id, first_published_at })) ?? [],
-      chapter_timing_file: current?.chapter_timing_file ?? null,
-      warnings,
-      parts: parts.length,
-      assembly_ms: Math.round(performance.now() - started)
-    })
-  );
+  return {
+    file,
+    preview,
+    ...(!preview && { manifest_file: manifestFile }),
+    views: result.views,
+    ready_chapters: result.ready_chapters,
+    newly_published_chapters: newlyPublished,
+    chapter_timings:
+      current?.chapters.map(({ id, first_published_at }) => ({ id, first_published_at })) ?? [],
+    chapter_timing_file: current?.chapter_timing_file ?? null,
+    warnings,
+    parts: parts.length,
+    assembly_ms: Math.round(performance.now() - started)
+  };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || !args.length) {
+    console.log('node compose-document.mjs --context status.json --tree tree.json (--parts <dir> [--preview] | --existing) [--url http://127.0.0.1:PORT]\nPublish one chapter using --parts <dir> --chapter <root-id> [--title <name>] --explanation <UTF-8-file|-> --url <local-url>. Use - for stdin. Final validation exports task.manifest.json. --existing validates and exports the maintained HTML in place. After final checks, post action ready.');
+    return;
+  }
+  const value = key => {
+    if (!args.includes(key)) return undefined;
+    const v = args[args.indexOf(key) + 1];
+    if (!v || v.startsWith('--') || args.indexOf(key) !== args.lastIndexOf(key)) throw Error('请指定唯一的 ' + key);
+    return v;
+  };
+  const options = { context: value('--context'), tree: value('--tree'), parts: value('--parts'), url: value('--url') };
+  const chapter = value('--chapter'), title = value('--title'), source = value('--explanation');
+  const existing = args.includes('--existing'), preview = args.includes('--preview');
+  if (!options.context || !options.tree || (!existing && !options.parts)) throw Error('需要 --context、--tree 及 --parts 或 --existing');
+  if (chapter || title || source) {
+    if (!chapter || !source || !options.url || existing) throw Error('单章发布需要 --chapter、--explanation、--parts 和 --url，不能使用 --existing');
+    let bytes;
+    if (source === '-') {
+      if (process.stdin.isTTY) throw Error('请从标准输入传递一章正文');
+      const chunks = [];
+      for await (const chunk of process.stdin) chunks.push(chunk);
+      bytes = Buffer.concat(chunks);
+    } else bytes = readFileSync(source);
+    const explanation = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    console.log(JSON.stringify(await publishChapter({ ...options, chapter, title, explanation })));
+  } else console.log(JSON.stringify(await assemble({ ...options, preview, existing })));
 }
 if (isMain(import.meta.url))
   main().catch(error => {

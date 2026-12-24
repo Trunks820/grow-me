@@ -529,6 +529,7 @@ li {
     scroll-behavior: auto !important;
   }
 }
+{{MAPCSS}}
 </style>
 </head>
 <body>
@@ -538,7 +539,7 @@ li {
 <nav aria-label="本页目录">
   <a href="#overview">先看这里</a>
   <a href="#design-view">设计方案</a>
-  <a class="toc-section" href="#decisions">{{PENDINGTITLE}}</a>
+  <a class="toc-section" href="#decisions"{{PENDINGHIDDEN}}>{{PENDINGTITLE}}</a>
   <a class="toc-section" href="#design">这一版做什么</a>
   {{DIRECTORY}}
   <a href="#plan-view">开发清单</a>
@@ -554,13 +555,13 @@ li {
 <div class="overview-grid">
   <div class="summary-box"><span class="label">现在到哪了</span><p>{{POSITION}}</p></div>
   <div class="summary-box"><span class="label">下一步</span><p>{{NEXT}}</p></div>
-  <div class="summary-box pending-box"><span class="label">{{PENDINGTITLE}}</span><p>{{PENDINGSUMMARY}}</p></div>
+  <div class="summary-box pending-box"{{PENDINGHIDDEN}}><span class="label">{{PENDINGTITLE}}</span><p>{{PENDINGSUMMARY}}</p></div>
 </div>
 </section>
 <nav class="tabs" aria-label="任务视图"><a id="tab-design" href="#design-view">设计方案</a><a id="tab-plan" href="#plan-view">开发清单</a><a id="tab-acceptance" href="#acceptance-view">验收标准</a></nav>
 {{PREVIEWNOTE}}
 <section id="design-view" class="tab-panel" aria-labelledby="tab-design">
-  <section id="decisions" class="section"><h2>{{PENDINGTITLE}}</h2>{{DECISIONS}}</section>
+  <section id="decisions" class="section"{{PENDINGHIDDEN}}><h2>{{PENDINGTITLE}}</h2>{{DECISIONS}}</section>
   <section id="design" class="section"><h2>这一版做什么</h2>{{DESIGN}}</section>
 </section>
 <section id="plan-view" class="tab-panel" aria-labelledby="tab-plan">
@@ -603,7 +604,7 @@ li {
     requirements: 'requirement',
     criteria: 'criterion',
     constraints: 'constraint',
-    depends: 'dependency'
+    depends: 'dependency', needs: 'dependency', setup: 'setup', sources: 'decision', replaces: 'decision'
   };
   const nodes = () => [...record.querySelectorAll('[data-kind]')];
   const statusOf = el => {
@@ -705,7 +706,21 @@ li {
       .filter(Boolean)
       .join('\n');
   }
+  function finalOwners(c, work, index) {
+    const explicit = work.filter(x => split(x.dataset.criteria).includes(c.id));
+    if (explicit.length || c.dataset.final !== 'true') return explicit;
+    const required = split(c.dataset.requirements);
+    const candidates = work.filter(x => split(c.dataset.needs).includes(x.id) ||
+      [...split(x.dataset.requirements), ...split(x.dataset.criteria)
+        .flatMap(id => split(index.get(id)?.dataset.requirements))].some(id => required.includes(id)));
+    return candidates.filter(x => {
+      const seen = new Set([x.id]);
+      for (const id of seen) for (const dep of split(index.get(id)?.dataset.depends)) seen.add(dep);
+      return candidates.every(other => seen.has(other.id));
+    });
+  }
   function scopeFor(target, info) {
+    const allWork = info.work || nodes().filter(x => ['work', 'phase'].includes(x.dataset.kind));
     const scopes = [target, ...target.querySelectorAll('[data-kind="work"]')];
     const collect = attr => [...new Set(scopes.flatMap(x => split(x.dataset[attr])))];
     const criteria = collect('criteria').map(id => info.index.get(id));
@@ -714,7 +729,7 @@ li {
       ...criteria.flatMap(x => split(x.dataset.requirements))
     ]);
     const finals = info.criteria.filter(
-      x => x.dataset.final === 'true' && split(x.dataset.requirements).some(id => reqIds.has(id))
+      x => x.dataset.final === 'true' && finalOwners(x, allWork, info.index).some(w => scopes.includes(w))
     );
     const allCriteria = [...new Map([...criteria, ...finals].map(x => [x.id, x])).values()];
     for (const c of allCriteria) for (const id of split(c.dataset.requirements)) reqIds.add(id);
@@ -727,28 +742,23 @@ li {
     for (const x of nodes())
       if (x.dataset.kind === 'constraint' && x.dataset.global === 'true') constraintIds.add(x.id);
     const decisionIds = new Set();
+    const retired = new Set(nodes().flatMap(x => split(x.dataset.replaces)));
     const includeDecision = (set, id) => {
-      if (set.has(id)) return;
+      if (set.has(id) || retired.has(id)) return;
       const entry = info.index.get(id);
       if (!entry || entry.dataset.kind !== 'decision') return;
       set.add(id);
       for (const nextId of split(entry.dataset.supersededBy)) includeDecision(set, nextId);
     };
     for (const id of collect('decisions')) includeDecision(decisionIds, id);
-    const allWork = nodes().filter(x => ['work', 'phase'].includes(x.dataset.kind));
-    const firstRoot = allWork.find(x => !split(x.dataset.depends).length);
-    if (target === firstRoot) {
-      const assigned = new Set();
-      for (const item of allWork)
-        for (const id of split(item.dataset.decisions)) includeDecision(assigned, id);
-      for (const item of nodes())
-        if (item.dataset.kind === 'decision' && !assigned.has(item.id))
-          includeDecision(decisionIds, item.id);
-    }
+    const constraints = [...constraintIds].map(id => info.index.get(id));
+    for (const item of [...requirementNodes, ...constraints, ...allCriteria])
+      for (const id of split(item.dataset.sources)) includeDecision(decisionIds, id);
     return {
       requirements: requirementNodes,
       criteria: allCriteria,
-      constraints: [...constraintIds].map(id => info.index.get(id)),
+      constraints,
+      setup: [...new Set(allCriteria.flatMap(x => split(x.dataset.setup)))].map(id => info.index.get(id)),
       decisions: [...decisionIds].map(id => info.index.get(id)),
       dependencies: collect('depends').map(id => info.index.get(id))
     };
@@ -765,6 +775,7 @@ li {
     const sections = [
       ['任务与工作项', [target]],
       ['需求原文', scope.requirements],
+      ...(scope.setup.length ? [['验收准备', scope.setup]] : []),
       ['验收原文（含关联最终业务验收）', scope.criteria],
       ['适用约束', scope.constraints],
       ...(scope.decisions.length ? [['已确认决定', scope.decisions]] : [])
@@ -833,6 +844,8 @@ li {
   }
   const tabs = [...document.querySelectorAll('.tabs a')],
     panels = [...document.querySelectorAll('.tab-panel')];
+  let planMap, reader;
+  {{MAPJS}}
   const directory = document.getElementById('page-directory');
   const directoryLinks = [...directory.querySelectorAll('a')];
   const compact = matchMedia('(max-width: 860px)');
@@ -857,7 +870,8 @@ li {
       else link.removeAttribute('aria-current');
     }
   }
-  function activate(panelId, focus = false) {
+  function activate(panelId, focus = false, target = null) {
+    planMap?.hide();
     panels.forEach(p => (p.hidden = p.id !== panelId));
     tabs.forEach(a => {
       const selected = a.hash === '#' + panelId;
@@ -866,27 +880,41 @@ li {
       if (selected && focus) a.focus();
     });
     markDirectory(panelId);
+    return reader?.open(panelId, target);
   }
-  function revealAnchor(hash) {
+  function revealAnchor(hash, fromTree = false) {
     const el = document.getElementById(decodeURIComponent(hash.slice(1)));
     if (!el) return null;
+    if (planMap && el.id === 'overview') {
+      reader?.closePackage();
+      planMap.show();
+      markDirectory('overview');
+      return el;
+    }
+    planMap?.hide();
     const panel = el.closest('.tab-panel');
-    if (panel) activate(panel.id);
+    // Fruit links open the original published chapter, including its transcript.
+    const destination = panel && activate(panel.id, false,
+      fromTree && el.classList.contains('chapter') ? panel.querySelector('#design') : el);
+    if (destination) return destination;
     for (let p = el; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
     markDirectory(el.id, panel?.id);
     return el;
   }
-  function revealHash() {
+  function revealHash(fromTree = false) {
     if (!location.hash) {
       activate('design-view');
+      planMap?.show();
       markDirectory('overview');
       return;
     }
-    const target = revealAnchor(location.hash);
+    const target = revealAnchor(location.hash, fromTree);
     if (target) requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
   }
   tabs.forEach((a, i) => {
-    a.addEventListener('click', () => activate(a.hash.slice(1)));
+    a.addEventListener('click', () => {
+      if (!reader) activate(a.hash.slice(1));
+    });
     a.addEventListener('keydown', e => {
       let n;
       if (e.key === 'ArrowRight') n = (i + 1) % tabs.length;
@@ -899,15 +927,31 @@ li {
       }
     });
   });
+  if (!generating && typeof createPlanMap === 'function') {
+    try {
+      planMap = createPlanMap();
+      reader = planMap?.createReader();
+    } catch (error) {
+      console.warn('增强视图无法加载，保留原文视图。', error);
+    }
+  }
   activate('design-view');
-  revealHash();
-  window.addEventListener('hashchange', revealHash);
+  revealHash(true);
+  window.addEventListener('hashchange', () => revealHash());
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href^="#"]');
-    if (!a) return;
+    if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || a.target === '_blank') return;
     const target = revealAnchor(a.hash);
-    if (target && a.hash === location.hash)
+    if (target && (reader || a.hash === location.hash)) {
+      if (reader) {
+        e.preventDefault();
+        if (a.hash !== location.hash) {
+          try { history.pushState(null, '', a.hash); }
+          catch { location.hash = a.hash; }
+        }
+      }
       requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
+    }
   });
   if (!generating) {
     for (const item of nodes().filter(x => ['phase', 'work'].includes(x.dataset.kind))) {
@@ -943,6 +987,7 @@ li {
       status = document.getElementById('package-status');
     preview.hidden = false;
     preview.open = true;
+    if (reader && b.closest('.desk')) reader.showPackage();
     status.textContent = '正在从当前定义生成…';
     lastPackage = null;
     document.getElementById('package-text').value = '';
@@ -952,7 +997,7 @@ li {
       lastPackage = result;
       document.getElementById('package-text').value = result.text;
       status.textContent = '已生成任务包。开始前请核对当前方案。';
-      preview.scrollIntoView({
+      if (!preview.closest('dialog')) preview.scrollIntoView({
         block: 'start',
         behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'auto'
       });
@@ -960,7 +1005,7 @@ li {
       if (serial !== buildSerial) return;
       document.getElementById('record-check').textContent = err.message;
       status.textContent = '任务包暂未生成，请查看记录信息。';
-      preview.scrollIntoView({ block: 'start' });
+      if (!preview.closest('dialog')) preview.scrollIntoView({ block: 'start' });
     }
   });
   async function freshPackage() {

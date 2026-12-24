@@ -133,8 +133,8 @@ const control=async(s,action,extra={})=>{const response=await s.post('/document/
 const submit=async s=>{assert.equal((await s.post('/submit',{round:1,expected_revision:0,answers:[{id:'delivery',answer:{option_ids:['none'],text:'用户真正原话'}}]})).status,200);};
 const getAi=async running=>(await (await fetch(running.url+'/progress')).json()).ai;
 
-function waitCommand(context, running, sessionId = opts(running).sessionId) {
-  const child = spawn(process.execPath, [checker, '--url', running.url, '--session', sessionId, '--wait'], {
+function waitCommand(context, running, sessionId = opts(running).sessionId, extra = []) {
+  const child = spawn(process.execPath, [checker, '--url', running.url, '--session', sessionId, '--wait', ...extra], {
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
   });
   let stdout = '', stderr = '';
@@ -478,18 +478,20 @@ test('wait CLI stays silent across idle deadlines, reports activity and returns 
   assert.equal(submitted.code, 0, submitted.stderr || submitted.stdout);
   assert.equal(submitted.stdout.includes('用户真正原话'), false);
   const result = JSON.parse(submitted.stdout);
+  context.diagnostic('Wait discovery (ms) ' + result.timing.discovery_delay_ms);
   const replay = await checkOnce({ ...opts(running), afterSequence: 0 });
   assert.deepEqual({ ...result, timing: null }, { ...replay, timing: null });
   assert.deepEqual(result.events.map(event => event.kind), ['submit']);
   assert.equal((await checkOnce(opts(running))).changed, false);
 
-  const review = waitCommand(context, running);
+  const review = waitCommand(context, running, opts(running).sessionId, ['--brief', '--with-context']);
   assert.equal((await running.post('/decision', {
     expected_revision: 1, id: 'delivery', answer: { option_ids: ['a'], text: '' }
   })).status, 200);
   const reviewed = await review.result;
   assert.equal(reviewed.code, 0, reviewed.stderr || reviewed.stdout);
   assert.deepEqual(JSON.parse(reviewed.stdout).events.map(event => event.kind), ['review']);
+  assert.deepEqual(JSON.parse(reviewed.stdout).context, await (await fetch(running.url + '/context')).json());
 
   const save = waitCommand(context, running);
   await control(running, 'offer');

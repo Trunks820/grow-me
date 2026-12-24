@@ -17,6 +17,9 @@
       "depends_on": [
         "W1"
       ],
+      "preserve_behaviors": [
+        "C1 · 只发一次。"
+      ],
       "acceptance_criteria": [
         "AC2 · 确认 A & B。 只发送一次。 证据：发送日志"
       ],

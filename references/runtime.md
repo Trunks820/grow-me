@@ -6,6 +6,10 @@
 
 ## 短查询与等待
 
+总控优先用 `check.mjs --url <origin> --session <UUID> --brief`。与 Loop 一样读 `now.phase`、`waiting_for`、`reason`、`next_command`。命令是提示，POST 仍需带原会话和修订号，不能代用户授权。普通模式沿用完整回执。失联后先短查原会话，核对版本、实例和原进程，再决定是否等待。脚本无法保证宿主会唤回助手。
+
+`--brief --wait` 在网页等选择时持续报到，直到用户选好、跳过或改答。仅私密输出可再加 `--with-context`，查漏就绪会附 `gap_context`，必须由主持人筛选脱敏。查漏命令已自行管理运行期间的心跳，无需另行启动。
+
 `check.mjs --url <origin> --session <UUID>` 是一次性命令：先 GET /state 验证身份，再读文档、进度和恢复元数据；核对 session / revision / instance 后 POST /ai/check。全部网络请求共用最多 3 秒期限。输出状态和新用户事件的元数据，不打印答案。服务不可达时退出码为 2，`status` 为 `service_closed`，`kind` 为 `offline`。
 
 短查和等待共用 `<tree.json>.cursor.json`（session_id / revision / sequence / instance），无需手写 `--after-*`。`sequence` 是用户事件序号，随提交、复核、重开、确认先出方案、保存或重试推进。`changed` 表示有新用户事件，`instance_changed` 表示实例变化。显式 `--after-revision` / `--after-sequence` / `--after-instance` 仍按同一规则筛选或比较。回看不重复计发现延迟。
@@ -14,11 +18,13 @@
 
 **A. 宿主能在后台跑命令、结束时唤回 AI**（如 Claude Code）：发布一轮或 offer 后，用宿主后台运行 `check.mjs --url <origin> --session <UUID> --wait`，然后结束本条回复。命令定期报到，一段等待到期会自动续等，不输出、不唤回 AI。收到用户事件时输出与短查同格式 JSON，退出码为 0；服务关闭、会话结束、身份不符退出码为 2，`status` 分别为 `service_closed`、`session_finished`、`identity`。
 
-**B. 宿主做不到**：留在本条回复内，用宿主短等待，每约 10 秒运行一次普通 `check.mjs`，直到收到用户事件。
+**B. 宿主做不到后台唤回**：留在本条回复内，运行同一条 `check.mjs --wait` 并等待该进程返回。工具提前交还控制时接着等这个进程，不重开进程。只有无法保持进程时才每约 10 秒短查。
+
+仅在命令输出对当前助手私密时，可加 `--with-context`。普通回答、已启用但尚未开始查漏的回答和查漏补答，在需要追问时随回执返回本修订的 `context`，含用户原文，不粘贴到聊天或日志。默认输出不含答案。查漏的 `ready`、`running`、`reviewed` 和 `failed` 会直接返回，按[查漏规则](gap-check.md)处理，别反复派审或等新提交。
 
 发现用户提交必须走 `check.mjs`（含 `--wait`）。直接读 `tree.json` 或 `curl /state` 不登记 AI 活跃，也不推进游标。报到超时且没有活跃心跳或工作租约时，页面让麻薯睡着，提示用户复制提醒。
 
-发现用户提交后读 `/context`，精确原文读 `/state`。有黄叶等用户逐题复核；全答后出追问或 offer。候选使用原修订，不能改号重交。
+提交后先用回执的 `context`，缺失时才取 `/context`。核对 `source.session_id`、`source.revision` 与短查回执一致，已含原文就不再取 `/state`。确需查原文时只向模型返回同一修订的相关节点。身份、实例或修订变动时重新短查原会话，丢弃过期候选。有黄叶等用户逐题复核，全答后出追问或 offer。
 
 会话仍在进行时，任一种查询收到 `request_plan` 或看到 `plan_requested: true`，就停止出题。读当前答案，复核完成后直接准备 offer。已 offer 时等用户点击保存。即使游标已读过事件，恢复后也按此标记继续。把没问到的决策列入“待确认”。
 

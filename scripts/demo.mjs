@@ -155,7 +155,7 @@ try {
     title: '周末读书会报名 · 合成示例',
     summary: '示例展示回答如何分属主题章节。全部问题、答案和计划均为公开的合成数据。',
     updated: '合成演示',
-    html: titles
+    html: '<p id="P1" data-kind="setup">在测试环境打开周末读书会，准备本场组织者账号和测试会员账号。</p>' + titles
       .map(
         (title, i) =>
           `<article id="R${i + 1}" data-kind="requirement"><h3>R${i + 1} · ${title}</h3><p>按对应主题中已列出的示例边界提供报名页能力；此条仅是示例需求。</p></article>`
@@ -168,19 +168,24 @@ try {
     html: titles
       .map(
         (title, i) =>
-          `<article id="W${i + 1}" data-kind="work" data-requirements="R${i + 1}" data-criteria="AC${i + 1}"><h3>W${i + 1} · ${title}</h3><p><span data-field="status">planned</span> · 示例开发项，尚未实施。</p><p><a href="#R${i + 1}">需求</a> · <a href="#AC${i + 1}">验收标准</a></p></article>`
+          `<article id="W${i + 1}" data-kind="work" data-requirements="R${i + 1}" data-criteria="AC${i + 1}"${i === 2 ? ' data-depends="W1 W2"' : ''}><h3>W${i + 1} · ${title}</h3><p><span data-field="status">planned</span> · 示例开发项，尚未实施。</p><p><a href="#R${i + 1}">需求</a> · <a href="#AC${i + 1}">验收标准</a></p></article>`
       )
       .join('')
   });
   parts.push({
     source,
     view: 'acceptance',
-    html: titles
-      .map(
-        (title, i) =>
-          `<article id="AC${i + 1}" data-kind="criterion" data-requirements="R${i + 1}"><h3>AC${i + 1} · ${title}</h3><p><span data-field="status">unverified</span> · 示例验收，未执行。</p><p>按<a href="#R${i + 1}">该主题需求</a>依次操作正常流程与边界场景，观察状态、数据和可见结果是否符合章节描述；保留实际执行记录。</p></article>`
-      )
-      .join('')
+    html: [
+      ['报名后能取消', ['选择明天有余位的场次，以未报名会员身份报名。', '核对确认页的活动时间，点击取消。'], '报名时显示已确认和取消入口，取消后名额恢复。'],
+      ['组织者核对名单', ['选择已有报名及候补的场次。', '以本场组织者身份打开名单。'], '能看见报名人数、候补顺序及联系方式，页面没有导出入口。'],
+      ['满员后按顺序补位', ['打开明天已有 12 人报名的场次，确认甲、乙依次候补。', '让一名已报名会员取消，查看甲、乙的测试收件箱。', '切换至组织者账号，查看本场名单。'], '只有甲收到补位通知，甲未确认前仍有 11 人正式报名。'],
+      ['公开页面保护隐私', ['选择有报名记录的活动。', '退出登录，从公开入口打开活动。'], '只显示参加人数，看不到报名人的昵称和联系方式。']
+    ].map(([title, steps, result], i) =>
+      `<tr id="AC${i + 1}" data-kind="criterion" data-setup="P1" data-requirements="R${i + 1}"${i === 2 ? ' data-final="true" data-needs="W1 W2"' : ''}>
+        <th>${title}</th><td><ol>${steps.map(step => '<li>' + step + '</li>').join('')}</ol>
+        <details><summary>取证说明</summary>记录同一场次、测试版本和操作时间，遮盖联系方式。</details></td>
+        <td>${result}<br><span data-field="evidence" data-evidence="screenshot">证据：操作前后截图</span></td>
+        <td><span data-field="status" data-status="unverified">还没验</span></td></tr>`).join('')
   });
   writeFileSync(documentFile, composeDocument(status, parts).html, 'utf8');
   validateDocument(documentFile, tree, status.job_id);

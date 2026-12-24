@@ -98,14 +98,26 @@ test('document controls distinguish a missing job ID, a mismatch and a phase con
 });
 
 test('preview records increasing first publication times, preserves them on repeat, and does not time offline assembly',async t=>{
- const s=await writer(t),frozen=readFileSync(s.state_file);s.put('a');
+ const s=await writer(t),frozen=readFileSync(s.state_file);
+ writeFileSync(join(s.parts,'a.json'),JSON.stringify(renderChapter(s.status,JSON.parse(frozen),'a','<p>第一章</p>')));
  const offline=await s.preview(false);assert.deepEqual(offline.data.newly_published_chapters,[]);assert.equal(offline.data.chapter_timing_file,null);assert.equal(existsSync(s.status.chapter_timing_file),false);
  const first=await s.preview();assert.equal(first.stderr,'');assert.deepEqual(first.data.newly_published_chapters,['a']);assert.deepEqual(first.data.warnings,[]);
  const firstTime=first.data.chapter_timings.find(c=>c.id==='a').first_published_at;assert.ok(firstTime>=s.status.started_at);assert.equal(first.data.chapter_timings.find(c=>c.id==='b').first_published_at,null);
  assert.equal((await fetch(s.url+'/document?chapter=a')).status,200);assert.equal((await fetch(s.url+'/document?chapter=b')).status,409);
- await new Promise(resolve=>setTimeout(resolve,10));s.put('b');const second=await s.preview();
+ await new Promise(resolve=>setTimeout(resolve,10));
+ const publish=async(html)=>{
+   const child=run(process.execPath,[composer,'--context',join(s.root,'status.json'),'--tree',s.state_file,'--parts',s.parts,'--url',s.url,'--chapter','b','--explanation','-'],{timeout:15000,windowsHide:true});
+   child.child.stdin.end(html,'utf8');
+   const result=await child;
+   return {...result,data:JSON.parse(result.stdout)};
+ };
+ const prose='<p class="chapter-conclusion">第二章，保留中文与 $ 符号。</p>';
+ const second=await publish(prose);
  assert.equal(second.stderr,'');assert.deepEqual(second.data.newly_published_chapters,['b']);assert.deepEqual(second.data.warnings,[]);assert.equal(second.data.chapter_timings[0].first_published_at,firstTime);assert.ok(second.data.chapter_timings[1].first_published_at>firstTime);
- const again=await s.preview();assert.deepEqual(again.data.newly_published_chapters,[]);assert.deepEqual(again.data.chapter_timings,second.data.chapter_timings);assert.equal(again.stderr,'');
+ assert.ok(readFileSync(second.data.file,'utf8').includes(prose));
+ assert.ok((await (await fetch(s.url+'/document?chapter=a')).text()).includes(prose));
+ await assert.rejects(publish('<p>冲突</p>'),/内容不同/);
+ const again=await publish(prose);assert.deepEqual(again.data.newly_published_chapters,[]);assert.deepEqual(again.data.chapter_timings,second.data.chapter_timings);assert.equal(again.stderr,'');
  const entries=s.timings();assert.equal(entries.length,2);assert.deepEqual(entries.map(e=>e.chapter_id),['a','b']);
  for(const e of entries){assert.equal(e.event,'chapter_first_published');assert.equal(e.session_id,s.status.source.session_id);assert.equal(e.revision,s.status.source.revision);assert.equal(e.digest,s.status.source.digest);assert.equal(e.job_id,s.status.job_id);assert.equal(e.first_published_at_iso,new Date(e.first_published_at).toISOString());assert.equal(e.elapsed_ms,e.first_published_at-s.status.started_at);assert.equal(e.generation_started_at,s.status.started_at);}
  assert.deepEqual(readFileSync(s.state_file),frozen,'publication timing never changes interview data');
@@ -228,10 +240,14 @@ test('AC7 final assembly exports ordered packs and question assignments with an 
 
 test('shared questions keep one source ID and missing setup stays in the acceptance steps', async t => {
   const s = handoffFixture(t);
-  s.put('plan', 'plan', s.plan.replace('id="W1"', 'id="W1" data-questions="Q1"'));
-  s.put('acceptance', 'acceptance', s.acceptance.replace('报名成功后', '待核实运行命令。报名成功后'));
+  s.put('plan', 'plan', s.plan.replace('id="W1"', 'id="W1" data-questions="Q1"') +
+    '<p id="C1" data-kind="constraint" data-global="true">不得重复通知。</p>');
+  s.put('acceptance', 'acceptance', s.acceptance.replace('报名成功后', '待核实运行命令。报名成功后') +
+    '<article id="AC3" data-kind="criterion" data-final="true" data-requirements="R1">并发报名一次。<span data-field="evidence" data-evidence="log">证据：日志</span><span data-field="status">unverified</span></article>');
   await s.assemble();
   const { packs } = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  assert.deepEqual(packs.filter(p => p.acceptance_details.some(a => a.id === 'AC3')).map(p => p.id), ['W2']);
+  for (const pack of packs) assert.deepEqual(pack.preserve_behaviors, ['C1 · 不得重复通知。']);
   for (const pack of packs.slice(0, 2)) {
     assert.equal(pack.open_question_ids[pack.open_questions.indexOf('谁维护通知模板？')], 'Q1');
     assert.ok(!pack.open_questions.some(q => q.includes('运行命令')));
@@ -240,7 +256,7 @@ test('shared questions keep one source ID and missing setup stays in the accepta
   assert.equal(packs[1].acceptance_details[0].checker, 'ai');
 });
 
-test('confirmed answers reach linked packs verbatim and unlinked answers reach the first root pack', async t => {
+test('confirmed answers reach linked packs verbatim and unlinked answers stay in the transcript', async t => {
   const note = '  先发邮件\n<再>说 & "短信"\r ';
   const s = handoffFixture(t, frozen => {
     frozen.nodes[0].answer = { option_ids: [], text: note };
@@ -268,7 +284,7 @@ test('confirmed answers reach linked packs verbatim and unlinked answers reach t
     {
       id: 'W1',
       open_questions: ['邮件 & 短信用哪种？', '谁维护通知模板？', '谁确认交付日期？'],
-      decisions: [{ question: 'a 的真实问题', decision: '你的原话：' + note, at: null }]
+      decisions: undefined
     },
     {
       id: 'W2',
@@ -365,6 +381,13 @@ test('localized status, question labels and criterion rows preserve the manifest
   assert.match(page, /现在到哪了<\/span><p>方案定好了，开发还没开始。/);
   assert.match(page, /下一步<\/span><p>先保存报名回执。/);
   assert.match(page, /还没定的（3 件）/);
+  const structured = page.replace(goal, '<div data-field="goal"><ul><li>保存报名回执。</li></ul>' +
+    '<details><summary>技术细节</summary><p>重复请求复用回执。</p></details></div>' +
+    '<p data-field="check">联调前核实模板。</p>');
+  const [pack] = validateTask(structured, { handoff: true }).packs;
+  assert.match(pack.goal, /保存报名回执。.*重复请求复用回执。/);
+  assert.match(pack.goal, /实施前核实：联调前核实模板。/);
+  assert.deepEqual(pack.open_questions, JSON.parse(manifest).packs[0].open_questions);
   assert.match(page, /data-question-origin="user"><span [^>]*>你提的<\/span> 谁维护模板？/);
   assert.match(page, /<tbody><tr id="AC1"/);
   assert.match(page, /<details id="record-info" class="record-info">/);
@@ -504,7 +527,7 @@ const ideasPage = () => readFileSync(join(acceptanceFixtures, 'core-ideas.html')
 test('core ideas go into the handoff with their sources, and a plan without them only gets a reminder', () => {
   const { status, report } = handoffReport('core-ideas');
   assert.equal(status, 0);
-  assert.equal(report.warnings, undefined);
+  assert.deepEqual(report.warnings.map(w => w.split(' ')[0]), ['decided-scope', 'decided-pick', 'decided-place']);
   assert.equal(report.core_ideas, undefined);
   assert.deepEqual(validateTask(ideasPage(), { handoff: true }).core_ideas, {
     confirmed: false,

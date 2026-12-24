@@ -161,6 +161,8 @@ export function parseTaskHtml(source, handler) {
 export function readTaskText(html, { section } = {}) {
   const stack = [];
   const lines = [];
+  const setups = new Map();
+  let requiredSetup = [];
   let matches = 0;
   const visible = () =>
     !stack.some(frame => hiddenTags.has(frame.tag)) &&
@@ -170,11 +172,19 @@ export function readTaskText(html, { section } = {}) {
   parseTaskHtml(html, {
     start(tag, attrs) {
       const selected = Boolean(section && attrs.id === section);
+      if (selected && attrs['data-kind'] === 'criterion')
+        requiredSetup = splitTaskSpace(attrs['data-setup'] || '');
+      let setup = stack.at(-1)?.setup;
+      if (section && attrs['data-kind'] === 'setup' && attrs.id) {
+        setup = [];
+        setups.set(attrs.id, setup);
+      }
+      if (setup && (TEXT_BLOCKS.has(tag) || tag === 'br')) setup.push(' ');
       const nestedInStatus = withinStatusLabel();
       const statusAttribute = taskStatusAttribute(attrs);
       if (selected) matches++;
       if (!VOID_TAGS.has(tag)) {
-        stack.push({ tag, selected, href: attrs.href, withinStatusLabel: nestedInStatus || statusAttribute !== undefined });
+        stack.push({ tag, selected, setup, href: attrs.href, withinStatusLabel: nestedInStatus || statusAttribute !== undefined });
       }
       if (!visible() || nestedInStatus) return;
       if (TEXT_BLOCKS.has(tag) || tag === 'br' || tag === 'hr') lines.push('\n');
@@ -201,6 +211,8 @@ export function readTaskText(html, { section } = {}) {
       stack.length = index;
     },
     data(value) {
+      if (stack.at(-1)?.setup && !stack.some(frame => hiddenTags.has(frame.tag)))
+        stack.at(-1).setup.push(value);
       if (!visible()) return;
       if (withinStatusLabel()) stack.findLast(frame => frame.status)?.status.label.push(value);
       else lines.push(value);
@@ -209,6 +221,11 @@ export function readTaskText(html, { section } = {}) {
 
   if (section && matches !== 1)
     throw Error(`Expected one section ${pythonRepr(section)}, found ${matches}`);
+  if (requiredSetup.length) lines.unshift(...requiredSetup.map(id => {
+    const body = normalizeTaskSpace(setups.get(id)?.join('') || '');
+    if (!body) throw Error(section + ' 缺少验收准备 ' + id);
+    return '准备：' + body + '\n';
+  }));
   const result = lines
     .join('')
     .split(lineBreak)

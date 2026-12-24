@@ -4,18 +4,27 @@ Use this guide for grow-me's three-view format. If the optional `project-require
 
 ## Write from confirmed decisions
 
+只出方案时，沿用需求地图和三个视图。开发项用简短的业务结果、前置条件和必须保留的规则说明范围，验收写具体操作、可见结果和应留证据。未指定项目时不要求代码位置或运行命令。交接清单由程序生成，不在方案中要求用户配置 Loop。
+
 - 根据冻结答案和保存前已核对的事实，在相关开发项说明规模增长时的性能风险和关键失败路径。把已确认的性能要求、异常时应保留的数据和用户可见结果写成可核验的验收步骤。缺少依据的阈值或处理策略列为建议或待定，不写进验收条件。
-- 涉及存量功能时，在对应开发项的目标中写清本次改变什么、哪些旧行为必须保持。将已确认且容易受影响的旧行为写进关联验收步骤，说明原有角色或历史记录在同样操作后应看到的结果。区分现状与已确认的业务要求，未定取舍放入「还没定的」。
+- 涉及存量功能时，写清本次改变什么、哪些旧行为必须保持，验收说明原有角色或历史记录在同样操作后的结果。旧规则扩大适用范围、组合题拆问后未覆盖的例外，都要有明确依据才能写进需求、开发项和验收。仍需人决定的放入「还没定的」，别重复已登记的待定题。
 
 - 正文用大白话，先说结论，再说细节。每章用一句话讲清决定，接着写「你会看到」和「为什么」。章节短标题讲主题。写出人在什么情况下做什么、会看到什么。
 - 正文不写编号、英文状态词、会话号或 revision。正文链接显示名字。需求、开发项和验收的编号放在 `id`、`data-*` 及锚点地址里。脚本生成页末的「记录信息」和「编号对照」。
 - Write the goal in `design.summary`, the actual progress in `design.position`, and the next concrete action in `design.next`. A saved plan can still be waiting for development and acceptance.
 - Keep confirmed decisions, AI proposals and unresolved questions distinct. Let `render-chapter.mjs` put each question, its selected options and exact notes under the chapter's closed 「访谈原话」. Keep tentative answers tentative. Use the frozen chapter anchors for named cross-topic links.
-- Put unresolved items in the opening 「还没定的」. Use `design.open_questions` for items raised outside the frozen questions and for AI suggestions that need a decision. Each item has a stable `id`, plain `text`, and `origin` of `user` (你提的), `suggestion` (AI 的建议), or `deferred` (待定的题). An optional `chapter_id` links it to the chapter. The assembler adds frozen pending questions and counts the entries. Link dependent work to the pending item by name.
+- `design.open_questions` 默认为空。只有未在冻结访谈中登记、必须由人决定的业务取舍才另列。用一句话写清分歧，背景留在章节里。每项保留 `id`、`text`、`origin`（`user`、`suggestion` 或 `deferred`），可用 `chapter_id` 关联。不要重复冻结的待定题。配置、接口现状、跨团队联调前提写在对应开发项的 `data-field="check"`；验证结果放入验收，普通建议放在章节说明。用户反问“确定支持吗”不代表用户要决定系统现状。
+- 每章结论只说一个业务结果。用 `<h4>你会看到</h4>` 加短列表，按顺序发生的步骤用 `ol`，并列规则用 `ul`。每点一件事，把原因放在 `<h4>为什么</h4>` 下。长说明以能独立读懂的 `strong` 开头。不要为概览另写一份内容。
 
 ## One HTML, three views
 
-1. **设计方案** — Open questions, topic chapters, and remaining requirements and constraints. Canonical requirements carry `data-kind="requirement"` and a stable `id`. Use `data-kind="constraint"` and `data-global="true"` for genuinely shared constraints.
+终稿打开时先看需求地图。地图复用下方三个视图，别再写摘要、图代码或额外分片。面向复杂链路和支付等重要需求，标题点明业务结果，任务名尽量用短动宾句。把必须保留的共用规则标为全局约束。
+
+- 开发箭头只用已有的 `data-depends`。业务顺序明确时，在后续需求上标 `data-flow-after="R1"`（多个直接上游用空格分隔）。分支条件写进原有需求标题或正文，不拿清单顺序当业务顺序。
+- 新方案的设计、开发、验收概览直接从正文提取。需求首句写清可见结果，技术细节留在正文。已有明确业务场景时，给对应需求和验收行标简短的 `data-scenario="付款与重试"`，同一组沿用同名。没有明确分组就省略。原文、证据、验收责任和待定项必须保留，不为展示另写一份方案。
+- 涉及接口时，复用保存前已核对的事实和已写的方案，在开发项内给原有接口名加标记，例如 `<code data-call="entry" data-call-state="existing">POST /orders</code>` 调用 `<code data-call="save" data-call-after="entry" data-call-state="planned">OrderService.save</code>`。每个调用节点用全文唯一短名，`data-call-after` 填直接上游短名（空格分隔）。现有用 existing，计划新增用 planned，正文仍要写明区别。只知道接口名就只标名称。不要推测调用、额外扫仓、添加凭据或真实请求数据。缺少关系时地图只列节点。
+
+1. **设计方案** — Open questions, topic chapters, and remaining requirements and constraints. Canonical requirements carry `data-kind="requirement"` and a stable `id`. Use `data-kind="constraint"` and `data-global="true"` for genuinely shared constraints. Link local constraints with `data-constraints`. The handoff includes these rules in `preserve_behaviors`. Assign a cross-package final check (`data-final="true"`) to the package responsible for integration via `data-criteria`. Without that link the exporter can infer an owner only when one related package depends on all the others.
 2. **开发清单** — One numbered card per verifiable work item. Use `class="work-item"`, `data-number`, `data-kind="work"` (or `phase`), a named heading and `data-field="goal"` for the work. Show what will be observable when it is done, any prerequisites, the irreversible actions, and the status. Keep named links to the requirements, acceptance criteria and open questions in a closed `<details class="work-details">`. The shell adds the copy control there.
 3. **验收标准** — Write one four-cell `<tr>` per criterion in the acceptance part. The assembler adds the table and column labels 「验什么」「怎么做」「应该看到」「结论」. Keep the criterion's stable ID and source requirements. Follow [验收怎么写](#验收怎么写) below. Record runs only when they took place. Human acceptance is 「还没验」 until the human confirms it.
 
@@ -43,8 +52,12 @@ Use `data-field="status"` with a canonical `data-status` and a Chinese label.
     <h3>报名后发站内回执</h3>
     <span data-field="status" data-status="planned">还没开始</span>
   </div>
-  <p data-field="goal">报名成功时往用户的站内消息发一条回执。</p>
   <p class="work-meta"><strong>做完能看到</strong> 报名人打开站内消息就能找到回执。</p>
+  <div data-field="goal">
+    <ul><li>报名成功后发送一条站内回执。</li><li>重复提交时复用已有回执。</li></ul>
+    <details><summary>技术细节</summary><p>复用消息中心，按报名记录去重。发送失败只重试通知，不重复报名。</p></details>
+  </div>
+  <p data-field="check">联调前核实测试环境是否已启用回执模板。</p>
   <p class="work-meta"><strong>先做完</strong> <a href="#W1">第 1 包 · 保存报名结果</a></p>
   <div class="work-effects" data-field="effects"><strong>撤不回的动作</strong><ul><li>无</li></ul></div>
   <details class="work-details">
@@ -58,6 +71,8 @@ Use `data-field="status"` with a canonical `data-status` and a Chinese label.
 </article>
 ```
 
+标题用短动宾句，不把几个子任务串成标题。“做完能看到”只写一句具体结果。每项改动写成一个短 `li`。接口名、调用关系、兼容性和失败处理放在 `goal` 内的 `details`，交接会保留。需核实的事实单独写一个或多个 `<p data-field="check">`，不加 `data-questions`。没有就省略。每项指出谁在什么阶段核实什么，不把建议写成用户授权。
+
 In 开发清单, add one `data-field="effects"` block inside each work item or phase. List the irreversible actions that executing that item will perform, one per `<li>`. Use `<li>无</li>` when the item has none. The attribute can go directly on the `<ul>`. The manifest exports only the list items, in order, with normalized whitespace. A standalone `无` is omitted. An older plan without the block still exports an empty list.
 
 - Include writes to production or other real databases (including running migrations), deployments or enabling production flags, outbound messages, notifications or emails, paid API calls (including batch calls), and deleting or overwriting user data.
@@ -67,7 +82,13 @@ Keep business operations and outcomes readable. Fold commands, schema details an
 
 Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work item that needs those answers. Use the generated pending-entry IDs for deferred interview questions. Unlinked pending items go to the first work item without dependencies.
 
-List the confirmed interview answers each work item relies on in `data-decisions="decided-channel decided-timing"`. `render-chapter.mjs` gives every confirmed answer in the chapter transcript an ID: `decided-<node-id>` when the node ID contains only ASCII letters, digits, `_` and `-`, otherwise the generated ID shown in the preview. Deferred and unclear answers get none. The manifest copies each linked answer's question, selected options and verbatim note into that pack's `decisions`, and final assembly rejects an answer that no longer matches the frozen tree. Unlinked confirmed answers go to the first work item without dependencies.
+### 决定变更与覆盖
+
+用预览里已确认回答的 ID。需求、约束或验收行用 `data-sources="decided-channel"`，关联的开发包自动继承。仅影响单包的回答可在工作项上用 `data-decisions`。未关联的回答只留在访谈，终稿会提醒。核对每条提醒，补齐影响业务的关联，解释和举例无需编造验收项。
+
+跨轮改选且原答仍在访谈中时，在需求或约束上用 `data-replaces` 指出旧答，`data-sources` 指向最新确认。正文写全仍有效的部分，例如 `<p id="R2" data-kind="requirement" data-replaces="decided-card" data-sources="decided-button">保留人工入口和原权限，入口改用轻按钮。</p>`。旧答整体退出执行清单，把其中仍有效的条件写进所有相关现行规则，检查受影响的任务和验收。普通补充保留两条来源。无法判断就只澄清冲突部分。不可修改访谈原文。
+
+把关键例外和必须保留的规则标为 `data-kind="constraint" data-verify="true"`，对应验收用 `data-constraints="C1"`。具体写出触发条件和不该发生的结果。仅有关实现的约定可标 `data-verify="false"`。定稿时反查用户目标、例外和旧行为，编号关联只能证明结构覆盖。
 
 ## 核心想法
 
@@ -92,9 +113,10 @@ List the confirmed interview answers each work item relies on in `data-decisions
 
 ## 验收怎么写
 
-验收是交给开发和审查的合同：另一个 AI 只拿到这一行和项目的说明书，就能照着做完并交回证据，不用回头问人「怎么启动、点哪里」。
+没参加访谈的人和全新 AI 拿到同一条验收，都应能从起点操作到业务终点并判断对错。按真实场景分组。写清角色、环境、数据状态、入口、操作、可观察结果和必要的禁止结果。技术核对和取证放在相邻的折叠区。运行结果单独记录，缺权限或数据时写清阻塞。
 
-- **一行只验一件事。** 一格里出现「依次办」「再试一次」或用顿号串了几件事，就拆成几行，各有自己的编号。
+- **一行一个结果。** 同一条业务链允许多步和换角色，用有序列表。分支结果另起一行。验收依赖哪些包就写 `data-needs="W1 W2"`。跨包保留一条 `data-final="true"` 的完整路径，交给能实际联验的下游包，阶段验收只看当时可见的结果。
+- **准备只写一次。** 复用时在设计区写 `<div id="P1" data-kind="setup">准备一个未报名的测试会员账号。</div>`，验收行用 `data-setup="P1"`，在操作格用有意义的锚点链接到准备说明。可用空格关联多项，包括公共取证说明。阅读页和导出会带上原文。禁止写“紧接上一步”或放真实凭据。
 - **「怎么做」写成步骤。** 从哪里开始（怎么启动、打开哪个地址、用什么账号或数据），然后点哪里、运行什么，按顺序写。启动和测试的命令照抄项目说明书：仓库根目录的 `VERIFY.md`，没有就看 `AGENTS.md` 或 `README` 里的启动和测试命令。保存前没记下这些命令的，保存后可以直接读这几个说明文件，但不读代码。都找不到时，在该行「怎么做」写「待调查：执行者先从项目脚本和配置确认启动和测试方式，再按以下步骤验证」，接着写可确定的操作。不要编造命令，也不要把缺运行说明列入「还没定的」或 `open_questions`。保留验收标准、证据类型和原定 checker。执行时仍无法验证的，记录阻塞原因和缺失的证据，保持未验证。命令和长路径收进这一格的 `<details><summary>命令</summary><pre>…</pre></details>`。
 - **「应该看到」写看得见的结果。** 具体的文字、数字、状态，或文件里的哪几行。不写感觉词：顺利、流畅、顺畅、清楚、准确、完整、正常、合理、友好、及时。引号里的原文（比如按钮名「完整方案」）和用户选过的选项、写过的原话不算，不用为了消掉提醒改用户的说法。定稿检查遇到感觉词会提醒，不拦。
 - **写明拿什么当证据。** 在「应该看到」那一格末尾加 `<span data-field="evidence" data-evidence="类型">证据：……</span>`。类型是 `output`（命令输出）、`screenshot`（截图）、`log`（日志片段）或 `file`（文件，或文件里的几行）。交接定稿时缺了会被拦下；只拿来看的旧方案不受影响，旧方案要重新定稿时补上。
@@ -128,11 +150,11 @@ List the confirmed interview answers each work item relies on in `data-decisions
 </tr>
 ```
 
-交接清单里，每个包除了原来的 `acceptance_criteria`（编号加整行文字），还多一项 `acceptance_details`，每条验收一项：`id`、`evidence`（证据类型列表）和 `checker`（`human` 或 `ai`）。
+交接的 `acceptance_criteria` 含准备说明和整行文字，`acceptance_details` 记录编号、证据类型、验收人及可选的 `final: true`。验收步骤本身不授予写入、部署或付费权限。
 
 ## Assemble and publish progressively
 
-Follow [progressive-writer.md](progressive-writer.md). Write UTF-8 JSON parts bound to the exact session, revision, digest and job. After each actual chapter is finished, assemble and publish its preview so the fruit becomes readable. Use progress stages for real work, never raw model tokens or SSE payloads.
+Follow [progressive-writer.md](progressive-writer.md). Deliver each completed chapter once with `compose-document.mjs --chapter <id> --explanation -` and the current context, tree, parts directory and local URL. The command binds its JSON part to the frozen session, revision, digest and job and publishes the preview in that same call. Check the receipt before writing the next chapter. Use progress stages for real work, never raw model tokens or SSE payloads.
 
 Final assembly requires every chapter and all three view parts. Run the final command in the progressive guide, then check readable static content before posting `ready`.
 

@@ -46,8 +46,9 @@ export function validateDocument(
   file,
   tree,
   jobId = null,
-  { chapterId = null, partial = false } = {}
+  { chapterId = null, partial = false, alsoReady = [] } = {}
 ) {
+  const selected = new Set([chapterId, ...alsoReady]);
   requireValue(existsSync(file), '任务 HTML 尚未生成', 404);
   const content = readFileSync(file, 'utf8'),
     body = content
@@ -89,7 +90,7 @@ export function validateDocument(
     ...chapters(tree)
       .filter(
         c =>
-          (!partial || c.id === chapterId) &&
+          (!partial || selected.has(c.id)) &&
           (c.nodes.length > 0 || hasDecisionContract)
       )
       .map(c => c.anchor)
@@ -113,9 +114,12 @@ export function validateDocument(
         '文档缺少 ' + kind,
         422
       );
-  if (partial) {
-    const chapter = chapters(tree).find(c => c.id === chapterId);
+  const anchors = new Set();
+  const topics = new Map(chapters(tree).map(c => [c.id, c]));
+  for (const id of partial ? selected : []) {
+    const chapter = topics.get(id);
     requireValue(chapter, '未知话题章节', 400);
+    anchors.add(chapter.anchor);
     const chapterTag = tags.find(tag =>
       new RegExp('\\sid\\s*=\\s*["\\\']' + chapter.anchor + '["\\\']').test(tag)
     );
@@ -138,12 +142,14 @@ export function validateDocument(
   }
   if (tree.schema_version === 2 && hasDecisionContract) {
     const allExpected = expectedDecisionsForTree(tree);
-    const requiredIds = partial
-      ? new Set(expectedDecisionsForTree(tree, { chapterId }).keys())
-      : new Set(allExpected.keys());
-    const requiredSources = expectedSourceNodesForTree(tree, {
-      chapterId: partial ? chapterId : null
-    });
+    const requiredIds = new Set();
+    for (const [id, decision] of allExpected) {
+      if (!partial || anchors.has(decision.chapterAnchor)) requiredIds.add(id);
+    }
+    const requiredSources = expectedSourceNodesForTree(tree);
+    if (partial) {
+      for (const [id, anchor] of requiredSources) if (!anchors.has(anchor)) requiredSources.delete(id);
+    }
     const check = validateTask(content, {
       expectedDecisions: allExpected,
       requiredDecisionIds: requiredIds,
@@ -322,7 +328,8 @@ export class DocumentBridge {
         this.requireJob(body, 'generating');
         const content = validateDocument(this.file + '.preview.html', tree, this.jobId, {
           partial: true,
-          chapterId: body.chapter_id
+          chapterId: body.chapter_id,
+          alsoReady: body.refresh_readable === true ? this.readable.keys() : []
         });
         if (!this.publishedAt.has(body.chapter_id)) {
           const at = Date.now();
@@ -351,6 +358,9 @@ export class DocumentBridge {
             first_published_at: at,
             elapsed_ms: at - this.startedAt
           });
+        }
+        if (body.refresh_readable === true) {
+          for (const id of this.readable.keys()) this.readable.set(id, content);
         }
         this.readable.set(body.chapter_id, content);
         break;

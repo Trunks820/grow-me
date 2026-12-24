@@ -247,6 +247,8 @@ test('AC3 a deferred round submits and lists unresolved questions before the des
 
 test('round accepts a link to an unclear question and replaces it only after the rephrase is submitted', async t => {
   const seed = legacyV2();
+  const original = seed.nodes.find(n => n.id === 'confirmation');
+  original.input = 'multi_choice';
   const unclear = { option_ids: [], text: '要我确认什么？', unclear: true };
   const s = await service(t, seed);
   assert.equal((await s.post('/submit', {
@@ -256,6 +258,10 @@ test('round accepts a link to an unclear question and replaces it only after the
   const submitted = await (await fetch(s.url + '/wait?round=2')).json();
   assert.equal(submitted.status, 'answered');
   assert.deepEqual(submitted.answers[0].answer, unclear);
+  const context = await (await fetch(s.url + '/context')).json();
+  assert.deepEqual(context.recent_answers[0].unclear_options, original.options);
+  assert.deepEqual(context.recent_answers[0].selected_options, []);
+  assert.equal(context.earlier_decisions[0].unclear_options, undefined);
 
   const follow = node('confirmation-again', {
     question: '报名成功后，你希望页面上写什么？',
@@ -290,6 +296,9 @@ test('round accepts a link to an unclear question and replaces it only after the
   })).status, 200);
   const { frozen, chapter, html } = await generateTask(s, pending.revision + 1);
   assert.deepEqual(frozen.nodes.find(n => n.id === 'confirmation').answer, unclear);
+  const replaced = interviewContext(frozen).earlier_decisions.find(d => d.id === 'confirmation');
+  assert.equal(replaced.decision, 'replaced');
+  assert.deepEqual(replaced.unclear_options, original.options);
   assert.deepEqual(frozen.nodes.find(n => n.id === timing.id).answer, note);
   assert.doesNotMatch(chapter.html, /data-source-node="confirmation"/);
   const transcript = chapter.html.split('<details class="interview">')[1];
@@ -561,7 +570,7 @@ test('rephrases accepts choice questions with written text, drops text-only inte
   );
   writeFileSync(join(partsDir, 'ch-clean.json'), JSON.stringify(chClean, null, 2) + '\n', 'utf8');
 
-  // Unassigned decision `entry` in default firstRoot pack must STILL auto-carry `shortcut_r3` even if W2 cites `shortcut_r3`.
+  // An unassigned interview answer must not drag a later package's decision into W1.
   writeFileSync(join(partsDir, 'ch-entry.json'), JSON.stringify(chEntry, null, 2) + '\n', 'utf8');
   writeFileSync(
     join(partsDir, 'plan.json'),
@@ -579,8 +588,8 @@ test('rephrases accepts choice questions with written text, drops text-only inte
   await run(process.execPath, [composer, '--context', statusFile, '--tree', s.file, '--parts', partsDir]);
   const defaultManifest = JSON.parse(readFileSync(join(s.root, 'task.manifest.json'), 'utf8'));
   const defaultW1 = defaultManifest.packs.find(p => p.id === 'W1');
-  assert.ok(defaultW1.decisions.some(d => d.question === '怎么处理右侧聊天栏？'));
-  assert.ok(defaultW1.decisions.some(d => d.question === '第一版干脆不放外部快捷按钮，顶栏保持干净？'));
+  assert.equal(defaultW1.decisions.some(d => d.question === '怎么处理右侧聊天栏？'), false);
+  assert.equal(defaultW1.decisions.some(d => d.question === '第一版干脆不放外部快捷按钮，顶栏保持干净？'), false);
 
   // Tampering 4: dropping an entire confirmed decision section (even if unreferenced) must fail completeness validation.
   const dropped = structuredClone(chProtocol);
@@ -1515,8 +1524,9 @@ test('registered ACP review is checked, isolated and bound to a human choice',as
   const pick=await progress(), revision=(await s.state()).revision;
   assert.equal(pick.options.find(o=>o.tool==='fixture-acp').ready,true);
   assert.equal((await s.post('/reviewer',{action:'choose',ticket:pick.ticket,tool:'fixture-acp',model:'',remember:true,expected_revision:revision})).status,200);
-  await invoke(check);
-  const args=[reviewer,'--url',s.url,'--session','v2-regression','--revision',String(revision),'--reviewer','fixture-acp','--reviewer-model','default'];
+  const ready=await invoke([...check,'--wait','--brief','--with-context']);
+  const args=[reviewer,'--url',s.url,'--session',ready.gap_context.session_id,'--revision',String(revision),
+    '--instance',ready.instance_id,'--ticket',ready.reviewer.ticket,'--reviewer','fixture-acp','--reviewer-model','default'];
   assert.equal((await invoke([...args,'--dry-run'])).invoked,false);
   assert.throws(()=>readFileSync(trace),{code:'ENOENT'});
   const child=spawn(process.execPath,[...args,'--run'],{env,stdio:'pipe'});
