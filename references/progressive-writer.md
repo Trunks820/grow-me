@@ -77,6 +77,8 @@ This atomically writes `<document_file>.preview.html`, validates the completed c
 
 Use `/document/control` action `progress` with the current expected_session_id/expected_revision/job_id and stage `drafting`, `design`, `plan`, `acceptance` or `checking` as real work starts. Claim sets `drafting`; keep it while writing chapters, send `design`, `plan` and `acceptance` as each view starts, and `checking` before the final compose. The timer is elapsed time, not an estimated percentage. Avoid repeated stage-only calls while nothing changes.
 
+定稿前用写好的操作步骤核对[联验状态和禁止动作](writer-guide.md#验收怎么写)。组装回执里的 `warnings` 会提醒多条关键约束仅挂在联验整行的情况。按提示核对实际步骤，缺少进入或退出条件就修正验收分片并重新组装，再发 `ready`。不要只补链接消除提醒。没有提醒也不能据此认定业务走得通。
+
 Once all pieces are ready:
 
 ```text

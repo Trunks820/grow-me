@@ -112,6 +112,10 @@ def pick_flow(browser, work, viewport, final):
         chosen = wait_for(page, service, 'chosen')
         assert chosen['effort'] == 'high'
         assert (chosen['tool'], chosen['model'], chosen['host']) == ('codex', final or 'default', 'agy'), chosen
+        host_post(service, 'ready', fingerprint='a' * 64)
+        host_post(service, 'begin')
+        expect(page.get_by_text('单次调用限时 3 分钟', exact=False)).to_be_visible()
+        no_overflow(page)
         assert not errors, errors
     finally:
         page.close()

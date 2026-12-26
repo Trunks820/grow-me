@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { changeReviewer, requestKey, reviewPreference } from '../scripts/review-choice.mjs';
 import { runAgent, singleArgs } from '../vendor/grow-loop/src/run-agent.mjs';
 import { localReviewDecision } from '../vendor/grow-loop/src/reviewer.mjs';
-import { reviewComparison } from '../assets/presentation.mjs';
+import { gapTimeoutMs, reviewComparison } from '../assets/presentation.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -103,6 +103,9 @@ test('effort follows the selected model, native arguments and opt-in handoff onl
   const select=(model,effort)=>browser({...catalog,ticket:'t'},{action:'choose',tool:'codex',model,effort,remember:true});
   const choice=select('first','ultra');
   assert.equal(choice.effort,'ultra');
+  assert.equal(gapTimeoutMs(select('first','').effort),120_000);
+  assert.equal(gapTimeoutMs(select('','high').effort),180_000);
+  for (const effort of ['xhigh','max',choice.effort]) assert.equal(gapTimeoutMs(effort),300_000);
   assert.equal(select('','high').effort,'high');
   for (const model of ['second','','custom']) assert.throws(()=>select(model,'ultra'),/思考强度/);
   assert.throws(()=>select('first','invalid'),/思考强度/);

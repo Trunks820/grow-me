@@ -144,7 +144,12 @@ function readRecord(html) {
           field = 'name';
         }
       }
-      if (tag === 'a' && attrs.href?.startsWith('#')) anchors.push(unquote(attrs.href.slice(1)));
+      if (tag === 'a' && attrs.href?.startsWith('#')) {
+        const target = unquote(attrs.href.slice(1));
+        anchors.push(target);
+        if (visible && owner && row?.rowOf === owner && owner._cells === 2 && owner['data-final'] === 'true')
+          (owner._stepLinks ??= new Set()).add(target);
+      }
       const frame = { tag, owner, field, visible, effectText, chapterAnchor, evidence };
       if (tag === 'tr' && owner === attrs) frame.rowOf = attrs;
       // The verbatim answer keeps its exact text, so it gets no block spacing.
@@ -437,6 +442,12 @@ export function validateTask(
           if (!normalizeTaskSpace(words.join('')))
             errors.push(`${name} 的证据标记是空的：写上拿什么当证据，比如「证据：命令输出」`);
           if (cell !== null && cell !== 3) errors.push(`${name} 的证据标记要放在「应该看到」那一格`);
+        }
+        // A row-level mapping cannot tell the writer when a constraint starts or stops applying.
+        if (handoff && entry['data-final'] === 'true' && entry._cells === 4) {
+          const checks = [...new Set(refs(entry, 'constraints'))].filter(id => index.get(id)?.['data-verify'] === 'true');
+          if (checks.length > 1 && !checks.some(id => entry._stepLinks?.has(id)))
+            warnings.push(`${name} 联验只在整行关联了 ${checks.join('、')}。请在操作步骤标出关键约束生效的位置，逐步核对禁止动作和解除条件。`);
         }
         // Quoted text and the user's own choices and words are not the writer's vague wording.
         let plain = text(entry, 'body').replace(quoted, ' ');

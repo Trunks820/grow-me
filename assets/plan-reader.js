@@ -13,6 +13,7 @@ function createPlanReader({
     unverified: '还没验', passed: '通过', failed: '没通过', blocked: '卡住了', stale: '要重验'
   };
   const progressLabels = {
+    needs_fill: '待补充开工信息',
     ...statusLabels, developing: '开发中', verifying: '验证中', reviewing: '审查中', repair: '返工中',
     waiting: '等你确认', ready: '待提交', committed: '已提交', external: '外部完成', stopped: '已终止',
     removed: '已移出', evidence: '待补证', human: '待人验', revised: '按修订版通过', unknown: '待核对'
@@ -104,7 +105,7 @@ function createPlanReader({
     descriptions.set(t, before.length ? '先完成 ' + before.map(x => '第 ' + (x.dataset.number || work.indexOf(x) + 1) + ' 项').join('、') : '无前置任务');
   }
   for (const c of criteria) descriptions.set(c, excerpt(c.cells?.[2], '[data-field="evidence"]') || excerpt(c, 'h2,h3,h4,[data-field="status"]'));
-  const flagged = x => ['failed','blocked','stale','evidence','waiting','repair'].includes(live.get(x) || statusOf(x));
+  const flagged = x => ['failed','blocked','stale','evidence','waiting','repair','needs_fill'].includes(live.get(x) || statusOf(x));
   function statusBadge(x) {
     const mark = badge(labels.get(x), flagged(x));
     mark.dataset.loopStatus = live.get(x) || '';
@@ -148,7 +149,8 @@ function createPlanReader({
     } else {
       intro('验收进度', statusSummary(criteria), position);
       const failures = criteria.filter(flagged);
-      const human = criteria.filter(c => c.dataset.checker === 'human');
+      const human = criteria.filter(c => c.dataset.checker === 'human' &&
+        !['passed','revised'].includes(live.get(c) || statusOf(c)));
       refs(rail, '需要关注', failures.slice(0, 5), 'notice');
       refs(rail, '需要人工验收 · ' + human.length + ' 条', human.slice(0, 4));
       pendingBox(rail, questions);
@@ -431,10 +433,11 @@ function createPlanReader({
     for (const [v, entries] of [[views[1], data.work], [views[2], data.checks]]) {
       for (const entry of entries) {
         if (!Array.isArray(entry)) continue;
-        const [id, code] = entry;
+        const [id, phase, detail] = entry;
+        const code = v === views[1] && phase === 'planned' && detail === 'needs_fill' ? detail : phase;
         const x = index.get(id);
         if (!v.rows.has(x) || typeof code !== 'string' || !Object.hasOwn(progressLabels, code)) continue;
-        if (live.get(x) === code || (code === 'human' && ['passed','failed'].includes(statusOf(x)))) continue;
+        if (live.get(x) === code || (!live.has(x) && code === 'human' && ['passed','failed'].includes(statusOf(x)))) continue;
         live.set(x, code);
         labels.set(x, progressLabels[code]);
         // Keep the original machine status for validation and package export.

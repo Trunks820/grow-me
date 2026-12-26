@@ -6,8 +6,12 @@ import { isMain } from './entry.mjs';
 export const readerAssets = ext => ['plan-map', 'plan-reader', ...(ext === 'js' ? ['loop-progress'] : [])]
   .map(name => readFileSync(new URL('../assets/' + name + '.' + ext, import.meta.url), 'utf8')).join('\n');
 
+function manifestKey(manifest) {
+  return createHash('sha256').update(JSON.stringify([manifest.upstream_source, manifest.packs])).digest('hex');
+}
+
 export function bindReader(html, manifest) {
-  const key = createHash('sha256').update(JSON.stringify([manifest.upstream_source, manifest.packs])).digest('hex');
+  const key = manifestKey(manifest);
   return html.replace('<main data-source-session=', '<main data-loop-key="' + key + '" data-source-session=');
 }
 
@@ -28,16 +32,21 @@ export function readLoopFrame(file) {
 // Older standalone pages have the entire reader embedded. Replace only the
 // known reader in a separate copy, leaving the frozen file and manifest alone.
 export function upgradeReader(html, file) {
-  if (html.includes('data-loop-key=') || html.includes('data-generating="true"')) return html;
-  const source = html.match(/<main data-source-session="([^"]+)" data-source-revision="(\d+)"/);
+  if (html.includes('data-generating="true"')) return html;
+  const source = html.match(/<main (?:data-loop-key="([a-f0-9]{64})" )?data-source-session="([^"]+)" data-source-revision="(\d+)"/);
   const begin = html.indexOf('function createPlanMap() {');
   const end = html.indexOf("const directory = document.getElementById('page-directory');", begin);
   if (!source || begin < 0 || end < begin || !html.slice(begin, end).includes('function createPlanReader(')) return html;
+  const [, key, session, revision] = source;
+  // Only replace the known first-generation bound reader. Preserve newer readers and their links.
+  if (key && !html.slice(begin, end).includes("const human = criteria.filter(c => c.dataset.checker === 'human');")) return html;
   const handoff = join(dirname(file), 'task.manifest.json');
   if (!lstatSync(handoff, { throwIfNoEntry: false })?.isFile()) return html;
   const manifest = JSON.parse(readFileSync(handoff, 'utf8'));
-  if (manifest.upstream_source !== 'grow-me session ' + source[1] + ' / revision ' + source[2]) return html;
-  return bindReader(html.slice(0, begin) + readerAssets('js') + '\n  ' + html.slice(end), manifest);
+  if (manifest.upstream_source !== 'grow-me session ' + session + ' / revision ' + revision) return html;
+  if (key && key !== manifestKey(manifest)) return html;
+  const upgraded = html.slice(0, begin) + readerAssets('js') + '\n  ' + html.slice(end);
+  return key ? upgraded : bindReader(upgraded, manifest);
 }
 
 if (isMain(import.meta.url)) {
@@ -46,7 +55,7 @@ if (isMain(import.meta.url)) {
     const file = resolve(process.argv[2]);
     const html = readFileSync(file, 'utf8');
     const current = upgradeReader(html, file);
-    if (current === html) throw Error('页面已支持进度，或不是与交接清单对应的可升级方案。');
+    if (current === html) throw Error('阅读器已是新版，或不是与交接清单对应的可升级方案。');
     const output = join(dirname(file), 'task.live.html');
     writeFileSync(output, current, { flag: 'wx', mode: 0o600 });
     console.log(output);

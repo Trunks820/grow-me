@@ -857,10 +857,16 @@ test('three-minute leases renew only on a short check from their owner; pulses a
  try{const p=new InterviewProgress(()=>tree(),{log:{sequence:0,after:()=>[],append:(event,detail)=>events.push({event,...detail})}});
  assert.equal(HEARTBEAT_LEASE_MS,180000);assert.equal(SHORT_QUERY_TIMEOUT_MS,60000);
  p.heartbeat('a','pulse',{ownerPid:7});p.heartbeat('b','pulse',{ownerPid:8});const initial=p.heartbeats.get('a').leaseUntil;
- for(let i=0;i<17;i++){now+=10000;p.heartbeat('a','pulse',{ownerPid:7});p.heartbeat('b','pulse',{ownerPid:8});}
+ p.heartbeat('review','pulse',{ownerPid:8,reviewTimeoutMs:300_000});
+ const reviewLease=p.heartbeats.get('review').leaseUntil;
+ for(let i=0;i<17;i++){
+   now+=10000;p.heartbeat('a','pulse',{ownerPid:7});p.heartbeat('b','pulse',{ownerPid:8});
+   p.heartbeat('review','pulse',{ownerPid:8,reviewTimeoutMs:300_000});
+ }
  assert.equal(p.lastCheckAt,null);assert.equal(p.heartbeats.get('a').leaseUntil,initial);
  p.checkIn({ownerPid:7});assert.equal(p.heartbeats.get('a').leaseUntil,now+HEARTBEAT_LEASE_MS);assert.equal(p.heartbeats.get('b').leaseUntil,initial);
  now+=10000;p.sweep();assert.ok(p.heartbeats.has('a'));assert.equal(p.heartbeats.has('b'),false);assert.equal(events.at(-1).reason,'lease_expired');
+ assert.ok(reviewLease>now+120_000);assert.equal(p.heartbeats.get('review').leaseUntil,reviewLease);
  assert.equal(p.heartbeat('b','pulse',{ownerPid:8}),false);const lastHeartbeat=p.lastHeartbeatAt;p.checkIn({ownerPid:7});assert.equal(p.lastHeartbeatAt,lastHeartbeat);
  }finally{Date.now=original;}
 });

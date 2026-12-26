@@ -36,7 +36,7 @@
 
 预计连续超过 3 分钟没有续租动作时，运行 `check.mjs --url <origin> --session <UUID> --heartbeat`。启动前沿父进程链找最近的 Claude Code、Codex、Cursor 或 Antigravity，把 PID 传给后台心跳。找不到就传 `--owner-pid <AI 工具 PID>`。Windows 心跳同样优先用 WMI，失败回退 spawn。回执包含 `heartbeat_id`、`owner_pid` 和 `launch`。工作结束用 `--heartbeat-stop <heartbeat_id>` 停止，再短查处理期间的用户事件。`work.mjs` 已为查代码管理心跳。
 
-后续心跳每 10 秒报到，只刷新心跳时钟，不消费事件，也不续租。心跳自身的租期为 3 分钟：开着心跳时，每 3 分钟内至少用回执中的 `--owner-pid` 短查或等待一次，否则心跳到期，页面会显示 AI 暂停。owner 退出记录 `owner_exited`，租期届满记录 `lease_expired`，连续超过 30 秒未收到心跳则标记失联。
+后续心跳每 10 秒报到，只刷新心跳时钟，不消费事件，也不续租。普通心跳的租期为 3 分钟。开着心跳时，每 3 分钟内至少用回执中的 `--owner-pid` 短查或等待一次，否则心跳到期，页面会显示 AI 暂停。`reviewer.mjs --run` 用当前查漏票据报到，首次心跳的租期至少覆盖单次调用限时和 30 秒收尾时间。普通心跳和其他票据没有这项延长。owner 退出记录 `owner_exited`，租期届满记录 `lease_expired`，连续超过 30 秒未收到心跳则标记失联。
 
 ## 集中查代码
 

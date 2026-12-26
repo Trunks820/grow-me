@@ -21,7 +21,30 @@ Root status is `active` or `complete`. Node status is `pending` (待答), `answe
 
 ## New questions and recommendations
 
-Every v2 initial/follow-up question has a nonblank `rationale` explaining the decision it controls. No generated default reason is inserted by the service. Recommendations are optional `recommendation: {option_ids, reason, source_ids, source_digest?}`. IDs must belong to this question; source_ids must name earlier submitted answers. Sources need not become depends_on links or change tree shape.
+首轮和追问都要有非空的 `rationale`，用一句话解释这题决定什么。`recommendation.reason` 则解释为什么选这项。两者在网页上分别显示为「为什么问这个」和「查看推荐」。
+
+**有依据的取舍题默认给推荐。** 主持人先比较方案，再把判断写入 `recommendation`。程序不会代填或代选。单选给一个首选，多选可给一组相容选项。纯意愿、授权、业务红线或无法判断优劣的题可以省略推荐。文本题不填。用户要求中立或不要建议时遵从。
+
+例如已知目标是避免重复报名，用户可以在记录页查到原回执。与其问“用哪种幂等策略”，只在重试体验需要人定时问“提交超时后再点一次，发现上次已报名成功，页面显示什么？”
+
+```json
+{
+  "options": [
+    {"id": "receipt", "label": "直接显示上次的成功回执"},
+    {"id": "history", "label": "提示已报名，去记录页看回执"}
+  ],
+  "rationale": "决定用户重试后如何确认报名结果。",
+  "recommendation": {
+    "option_ids": ["receipt"],
+    "reason": "用户当场就能确认报名成功，省去跳转查找。",
+    "source_ids": []
+  }
+}
+```
+
+上例只展示相关字段。`option_ids` 必须来自本题。`source_ids` 只填推荐实际依赖的早前已确认答案 ID。若只依据本次目标和已核实的项目事实，填 `[]`。引用推荐依据不会自动建立 `depends_on`，实际存在的题目依赖仍要标明。
+
+共同背景只写在题干里。`label` 写选择后的结果，必要时点明关键损失，例如「线上申请，取件仍需到柜台」。`reply` 在选中后才显示，不能用它承载决定所需的信息。用户点「没看懂」时换成具体人物、动作和结果，保留原来要决定的范围。
 
 **先判断还缺哪个决定，再选追问方式。** 结合题意、已选项、补充原话和前文判断，不按问号、语气或是否填了补充框触发。用户选择先出方案时走保存流程，`deferred: true` 保持待定。
 

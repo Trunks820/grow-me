@@ -27,7 +27,7 @@ import {
 import { DocumentBridge } from './document.mjs';
 import { readLoopFrame, upgradeReader } from './loop-progress.mjs';
 import { InterviewProgress, HEARTBEAT_INTERVAL_MS } from './progress.mjs';
-import { assistantConnection, assistantSilenceSeconds } from '../assets/presentation.mjs';
+import { assistantConnection, assistantSilenceSeconds, gapTimeoutMs } from '../assets/presentation.mjs';
 import { gapCheckContext, interviewContext } from './context.mjs';
 import { recommendationReader } from './recommendations.mjs';
 import { RuntimeLog } from './runtime-log.mjs';
@@ -682,6 +682,9 @@ async function serve(arg, output) {
             const active =
               !ended &&
               progress.heartbeat(data.heartbeat_id, data.action, {
+                // Only the verified running reviewer can get a longer lease, never a client-supplied duration.
+                reviewTimeoutMs: data.action !== 'stop' && data.review_ticket !== undefined
+                  ? gapTimeoutMs(runtimeLog.reviewer.effort) : 0,
                 ownerPid: data.owner_pid,
                 reason: data.reason
               });

@@ -1,7 +1,7 @@
 import { createDecisionTree } from './tree.mjs';
 import { createIdeaSheet } from './ideas.mjs';
 import { chapters, displayAnswer } from './topics.mjs';
-import { publicError, assistantConnection, reviewComparison } from './presentation.mjs';
+import { publicError, assistantConnection, reviewComparison, gapTimeoutMs } from './presentation.mjs';
 import {
   canRephrase,
   isDeferred,
@@ -1029,7 +1029,9 @@ function renderWaiting() {
       discover: '等待当前助手检测本机 AI…', chosen: '正在核对选择…',
       ready: '等待当前助手提交脱敏材料…', running: '正在用新会话查漏…', reviewed: '正在核实查漏意见…'
     }[reviewer?.stage];
-    waitingHeader(heading || '正在查漏…', reviewer?.tool ? (toolNames[reviewer.tool] ?? reviewer.tool) : '最多补问一轮');
+    const name = reviewer?.tool ? (toolNames[reviewer.tool] ?? reviewer.tool) : '最多补问一轮';
+    const limit = reviewer?.stage === 'running' ? ` · 单次调用限时 ${gapTimeoutMs(reviewer.effort) / 60_000} 分钟` : '';
+    waitingHeader(heading || '正在查漏…', name + limit);
     const back = el('div');
     if (['chosen', 'ready'].includes(reviewer?.stage))
       back.append(button('改选', () => reviewAction('refresh')), '　');

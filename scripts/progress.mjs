@@ -37,7 +37,7 @@ export class InterviewProgress {
       this.record('ai_resumed', { source: 'check', silence_ms: now - this.lastCheckAt });
     this.lastCheckAt = now;
     for (const heartbeat of this.heartbeats.values())
-      if (heartbeat.ownerPid === ownerPid) heartbeat.leaseUntil = now + HEARTBEAT_LEASE_MS;
+      if (heartbeat.ownerPid === ownerPid) heartbeat.leaseUntil = Math.max(heartbeat.leaseUntil, now + HEARTBEAT_LEASE_MS);
   }
   eventsAfter(afterSequence, afterRevision) {
     return this.log
@@ -73,7 +73,7 @@ export class InterviewProgress {
     if (events.length) this.renewWorkLease();
     return { ...this.status(), events, discovery_delay_ms: delay };
   }
-  heartbeat(id, action = 'pulse', { ownerPid, reason = 'requested' } = {}) {
+  heartbeat(id, action = 'pulse', { ownerPid, reason = 'requested', reviewTimeoutMs = 0 } = {}) {
     this.sweep();
     if (action === 'stop') {
       this.endHeartbeat(id, reason);
@@ -85,7 +85,7 @@ export class InterviewProgress {
       heartbeat = {
         ownerPid,
         lastPulseAt: Date.now(),
-        leaseUntil: Date.now() + HEARTBEAT_LEASE_MS
+        leaseUntil: Date.now() + Math.max(HEARTBEAT_LEASE_MS, reviewTimeoutMs + AI_CHECK_TIMEOUT_MS)
       };
       this.heartbeats.set(id, heartbeat);
       this.record('heartbeat_start', {

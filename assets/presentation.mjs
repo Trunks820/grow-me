@@ -12,6 +12,12 @@ export function reviewComparison(hostModel, model) {
   return a && b && a !== b ? 'different_families' : 'different_labels';
 }
 
+// Me's single gap review only. Never infer an effort level from a model name.
+export function gapTimeoutMs(effort) {
+  if (['xhigh', 'max', 'ultra'].includes(effort)) return 300_000;
+  return effort === 'high' ? 180_000 : 120_000;
+}
+
 export function assistantSilenceSeconds(ai) {
   return (
     ai?.seconds_since_last_check ??
