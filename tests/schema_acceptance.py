@@ -90,4 +90,27 @@ for input_type in ['text', 'single_choice', 'multi_choice']:
         assert list(validator.iter_errors(candidate))
         count += 1
 
+with_premises = copy.deepcopy(sample)
+with_premises['premises'] = [
+    {'id': 'readonly_db', 'title': '不改真机库', 'detail': '只读副本核对'},
+    {'id': 'scope_only', 'title': '本轮不改左栏界面'}
+]
+validator.validate(with_premises)
+count += 1
+for bad_premises in [
+    [{'id': '1bad', 'title': '编号非法'}],
+    [{'id': 'ok', 'title': '   '}],
+    [{'id': 'ok', 'title': '多字段', 'extra': True}],
+    [{'id': f'p{i}', 'title': f'条{i}'} for i in range(13)],
+]:
+    cand = copy.deepcopy(sample)
+    cand['premises'] = bad_premises
+    assert list(validator.iter_errors(cand)), repr(bad_premises)
+    count += 1
+old_premises = copy.deepcopy(old)
+del old_premises['nodes'][0]['chapter_id']
+old_premises['premises'] = [{'id': 'p1', 'title': 'v1不允许'}]
+assert list(validator.iter_errors(old_premises)), 'v1 must not accept premises'
+count += 1
+
 print(json.dumps({'status':'passed','schema_cases':count,'note':'Runtime/API tests additionally enforce ID relationships, dependency cycles, source binding and exclusive selections.'}))

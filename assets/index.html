@@ -28,6 +28,9 @@
 </g></defs>
 <use href="#mascot-ask-art"/></svg>需求生长树</h1><p>一个问题落下，树就安静地长高一点。</p><p id="connection" role="status">连接中…</p><button type="button" id="copy-reminder" class="small-action" disabled>复制提醒</button></header>
 <div id="meta" class="meta" aria-live="polite"></div>
+<section id="premises-bar" class="premises-bar" aria-label="开场前已定前提" hidden>
+  <button type="button" id="premises-trigger" class="premises-trigger"></button>
+</section>
 <main>
 <img id="mascot" width="64" height="64" src="/mascot-ask.svg" alt="" aria-hidden="true" hidden>
 <svg id="bubble-link" aria-hidden="true" hidden><path class="bubble-tail-fill"/><path class="bubble-tail-edge"/></svg>
@@ -89,6 +92,20 @@
   <footer>
     <button class="idea-skip" title="仅依据已提交的回答生成方案，不采用面板中的修改">不确认，先出方案</button>
     <button class="primary idea-confirm">全部确认并保存</button>
+  </footer>
+</dialog>
+<dialog id="premises-sheet" aria-labelledby="premises-heading">
+  <div class="ideas-top">
+    <div><h2 id="premises-heading" tabindex="-1">开场前已定前提</h2>
+      <p class="ideas-hint" role="status"></p></div>
+    <button type="button" class="ideas-close premises-close" aria-label="回到树上" title="回到树上">×</button>
+  </div>
+  <div class="ideas-scroll">
+    <ol aria-label="开场前已定前提"></ol>
+    <button type="button" class="idea-add premises-add">＋ 补充一条前提</button>
+  </div>
+  <footer>
+    <button type="button" class="primary premises-done">知道了</button>
   </footer>
 </dialog>
 <p id="message" role="status" aria-live="polite"></p>

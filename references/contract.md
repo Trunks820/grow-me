@@ -8,7 +8,8 @@ The machine-readable format is [tree.schema.json](tree.schema.json). The runtime
 
 | Level | Fields |
 |---|---|
-| Root | `schema_version: 2`, `session_id`, `topic`, `revision`, `current_round`, `status`, `nodes` |
+| Root | `schema_version: 2`, `session_id`, `topic`, `revision`, `current_round`, `status`, `nodes`, optional `premises` and `core_ideas` |
+| Premise | Stable `id` (unique, distinct from node IDs), required `title` (≤ 200 chars), optional `detail` (≤ 2000 chars); max 12 items |
 | Node | `id`, `question`, required `rationale`, optional `recommendation`, `chapter_id` and `rephrases`, `input`, `options`, `answer`, `depends_on`, `status`, `round`. `text` and `multi_choice` may include `reply`. |
 | Option | Stable `id`, visible `label`, optional `reply`; multi_choice may have one `exclusive: true` option |
 | Answer | Required `option_ids` and `text`, optional boolean `deferred` or `unclear`. Preserve free-text whitespace, newlines and Unicode. |
@@ -77,8 +78,9 @@ Changing A's answer marks every transitive downstream node `needs_review`, inclu
 | GET | `/state` | The canonical tree, unchanged from tree.json |
 | GET | `/recovery` | Read-only session/schema/revision, process instance and original file paths; never included in clipboard reminder |
 | GET | `/guidance` | Source-bound recommendation freshness; no tree writes |
-| GET | `/gap-check` | After the reviewer selection is ready, returns session, revision, topic and submitted questions with verbatim answers, selected labels and replacement links. |
+| GET | `/gap-check` | After the reviewer selection is ready, returns session, revision, topic, optional settled `premises` and submitted questions with verbatim answers, selected labels and replacement links. |
 | POST | `/gap-check` | `{action, expected_revision}` with `enable`, `choose`, `start`, `ask`, `clear`, `unavailable` or `skip`. Only `ask` takes the next `round` and 1–3 `nodes` as for `/round`. |
+| POST | `/premises` | `{expected_revision, premises:[{id, title, detail?}]}` to update pre-interview settled premises while active (increments revision and withdraws any pending core-ideas offer when premises actually change; identical no-op updates keep revision unchanged). |
 | POST | `/round` | `{round, expected_revision, nodes:[...]}` with the requested `round`, `status: "pending"` and explicit `answer: null` on every new node. If given, `rephrases` names an existing earlier question (also listed in `depends_on`) with `answer.unclear: true` or a non-deferred choice question with nonblank `answer.text`. |
 
 All POST table payloads below also require `expected_session_id`. JSON request bodies use `Content-Type: application/json`. The UI uses the exact printed `http://127.0.0.1:<port>` origin. The service accepts no foreign browser origin and exposes no CORS policy.
@@ -93,7 +95,7 @@ Read this section before offering save.
 
 Each entry in `/context` carries a derived `decision` state. Use `confirmed` for settled premises, follow `superseded_by` for refinements, and keep `pending`, `deferred`, `unclear`, `needs_review`, `awaiting_followup` and `replaced` out of new dependencies and recommendation sources. A direct `rephrases` link can still target an unclear or eligible written answer. Do not ask for details of a rejected branch.
 
-Default to a plain `offer` without `ideas` unless a gap check was already enabled. Only the browser may send `/document/control` action `request_ideas` with the current revision and session. When `check.mjs` returns `ready_for_ai` with `ideas_requested: true`, publish a short `ideas` array on the final `offer` (empty if unnecessary). Early plan requests skip this step. See [the example](writer-guide.md#核心想法). Publishing a proposal increments the revision. Read the returned revision before continuing. Each stable ID starts with a letter, uses up to 64 ASCII letters, digits, underscores or hyphens, and cannot start with `user-`. Cite settled node IDs. Up to five AI entries are allowed. An answer mutation or a new round withdraws the proposal. On restart an intact proposal restores the offer unless a gap check is in progress.
+Default to a plain `offer` without `ideas` unless a gap check was already enabled. Only the browser may send `/document/control` action `request_ideas` with the current revision and session. When `check.mjs` returns `ready_for_ai` with `ideas_requested: true`, publish a short `ideas` array on the final `offer` (empty if unnecessary). Early plan requests skip this step. See [the example](writer-guide.md#核心想法). Publishing a proposal increments the revision. Read the returned revision before continuing. Each stable ID starts with a letter, uses up to 64 ASCII letters, digits, underscores or hyphens, and cannot start with `user-`. Cite settled node IDs or registered premise IDs. Up to five AI entries are allowed. An answer mutation or a new round withdraws the proposal. On restart an intact proposal restores the offer unless a gap check is in progress.
 
 Only the user-facing save sends `confirm_ideas: true` with the final `items` array. An empty array explicitly removes all ideas. Source IDs of retained entries cannot change. Browser-authored additions have a `user-` ID and no invented question sources. `tree.core_ideas` keeps the proposal separate from confirmed items. An ordinary save never endorses proposals. Never send edits from the host. Final HTML and manifest must agree with the frozen choice.
 
@@ -103,7 +105,7 @@ Only the user-facing save sends `confirm_ideas: true` with the final `items` arr
 | --- | --- | --- |
 | POST | /document/control | action offer / request_ideas (browser only) / save / claim / progress / chapter / ready / failed / retry / close, with expected_session_id and expected_revision; claim / progress / chapter / ready / failed also require the current job_id |
 | GET | /document/status | phase, control sequence, offered revision, job, failure and source context derived from tree.json |
-| GET | /context | Bounded decision summary, exact latest answers, full dependency/status index and source revision/digest |
+| GET | /context | Bounded decision summary, optional settled `premises`, exact latest answers, full dependency/status index and source revision/digest |
 
 Get the current job ID from `check.mjs` (`document.job_id`) or `GET /document/status` (`job_id`) after save or retry. HTTP 409 identifies a missing or mismatched `job_id`, a wrong phase, or a job known to have been replaced by a retry in this instance.
 

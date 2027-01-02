@@ -44,8 +44,11 @@ export function createIdeaSheet({ el, button }) {
     } catch {}
     const previous = new Map(prior.filter(r => r?.item?.id).map(r => [r.item.id, r]));
     const nodes = new Map(tree.nodes.map(n => [n.id, n]));
+    const premises = new Map((tree.premises ?? []).map(p => [p.id, p]));
     const result = tree.core_ideas.proposed.map(item => {
-      const basis = JSON.stringify([item.title, item.reason, item.sources.map(id => [id, nodes.get(id).answer])]);
+      const basis = JSON.stringify([item.title, item.reason, item.sources.map(id =>
+        nodes.has(id) ? [id, nodes.get(id).answer] : ['premise:' + id, premises.get(id) ?? null]
+      )]);
       const old = previous.get(item.id);
       // Only reuse an edit if its proposal and every source are unchanged.
       if (old?.basis === basis) return { ...old, item: { ...old.item, sources: item.sources } };
@@ -55,15 +58,24 @@ export function createIdeaSheet({ el, button }) {
   }
 
   function showSources(row, section) {
-    const nodes = row.item.sources.map(id => current.nodes.find(n => n.id === id));
-    if (!nodes.length) {
+    const nodes = row.item.sources.map(id => current.nodes.find(n => n.id === id)).filter(Boolean);
+    const premises = row.item.sources.map(id => (current.premises ?? []).find(p => p.id === id)).filter(Boolean);
+    if (!nodes.length && !premises.length) {
       section.append(el('small', '你补充的想法'));
       return;
     }
     const details = el('details');
     const number = n => current.nodes.indexOf(n) + 1;
-    details.append(el('summary', '理由与原话 · 第 ' + nodes.map(number).join('、') + ' 题'));
+    const labels = [
+      ...(nodes.length ? ['第 ' + nodes.map(number).join('、') + ' 题'] : []),
+      ...(premises.length ? ['开场前提 ' + premises.length + ' 条'] : [])
+    ];
+    details.append(el('summary', '理由与原话 · ' + labels.join(' · ')));
     if (row.item.reason) details.append(el('p', row.item.reason));
+    for (const p of premises) {
+      details.append(el('p', '开场前提：' + p.title));
+      if (p.detail) details.append(el('blockquote', p.detail));
+    }
     for (const n of nodes) {
       const q = el('p', number(n) + '. ' + n.question);
       details.append(q, el('blockquote', displayAnswer(n)));
@@ -230,6 +242,244 @@ export function createIdeaSheet({ el, button }) {
       if (sheet.open && (!offered || tree.revision !== revision || tree.session_id !== current.session_id)) sheet.close();
       if (tree.status === 'complete') {
         try { localStorage.removeItem(local(tree.session_id)); } catch {}
+      }
+    }
+  };
+}
+
+export function createPremisesSheet({ el, button }) {
+  const bar = document.querySelector('#premises-bar');
+  const trigger = document.querySelector('#premises-trigger');
+  const sheet = document.querySelector('#premises-sheet');
+  const list = sheet.querySelector('ol');
+  const hint = sheet.querySelector('.ideas-hint');
+  const add = sheet.querySelector('.premises-add');
+  const done = sheet.querySelector('.premises-done');
+  const close = sheet.querySelector('.premises-close');
+  let current = null, editable = false, onSave = null, editing = null, pending = false, seenPremises = false;
+
+  function summaryText(items) {
+    const first = items[0]?.title ?? '';
+    const short = [...first].length > 18 ? [...first].slice(0, 18).join('') + '…' : first;
+    return `开场前提（${items.length}）· ${short}${items.length > 1 ? ' 等' : ''} · ${editable ? '核对/修改' : '查看'}`;
+  }
+
+  async function commit(nextItems, expectedRevision) {
+    if (pending || !onSave) return;
+    pending = true;
+    sheet.inert = true;
+    try {
+      const ok = await onSave(nextItems, expectedRevision);
+      if (ok) editing = null;
+      else if (editing) editing.saveError = true;
+    } finally {
+      pending = false;
+      sheet.inert = false;
+      if (sheet.open) redraw();
+    }
+  }
+
+  function editor(stateEdit, section) {
+    const form = el('form');
+    const stale = current && current.revision !== stateEdit.baseRevision;
+    const locked = !editable;
+    if (locked) {
+      form.append(el('div', '当前状态已不可修改前提（如已进入查漏或已保存）；以下保留你刚输入的内容，可复制后点取消。', 'idea-change'));
+    } else if (stale) {
+      const notice = el('div', '其他页面或会话已更新访谈状态，未覆盖对方修改；已保留你刚输入的内容。', 'idea-change');
+      const latestItem = (current?.premises ?? []).find(p => p.id === stateEdit.id);
+      if (!stateEdit.isNew && !latestItem) {
+        notice.append(el('p', '这条前提在最新版本中已被移除；确认按最新版继续则会重新添回。'));
+      } else if (latestItem && (latestItem.title !== stateEdit.original?.title || (latestItem.detail ?? '') !== (stateEdit.original?.detail ?? ''))) {
+        notice.append(el('p', '最新版本内容：' + latestItem.title + (latestItem.detail ? ' — ' + latestItem.detail : '')));
+      }
+      notice.append(button('已核对最新版，继续编辑', () => {
+        stateEdit.baseRevision = current.revision;
+        stateEdit.original = latestItem ? { ...latestItem } : null;
+        stateEdit.saveError = false;
+        redraw();
+      }));
+      form.append(notice);
+    } else if (stateEdit.saveError) {
+      form.append(el('div', '上次保存失败，已保留你刚输入的内容，请重试或取消。', 'idea-change'));
+    }
+    const titleLabel = el('label', '前提结论');
+    const titleField = el('textarea');
+    titleField.maxLength = 200;
+    titleField.rows = 2;
+    titleField.required = true;
+    titleField.readOnly = locked;
+    titleField.value = stateEdit.draft.title;
+    titleField.oninput = () => {
+      stateEdit.draft.title = titleField.value;
+      titleField.setCustomValidity('');
+    };
+    titleLabel.append(titleField);
+
+    const detailLabel = el('label', '补充说明（可选）');
+    const detailField = el('textarea');
+    detailField.maxLength = 2000;
+    detailField.rows = 3;
+    detailField.readOnly = locked;
+    detailField.value = stateEdit.draft.detail;
+    detailField.oninput = () => {
+      stateEdit.draft.detail = detailField.value;
+    };
+    detailLabel.append(detailField);
+
+    const cancel = button('取消', () => {
+      editing = null;
+      redraw();
+    });
+    const saveBtn = el('button', '保存', 'primary');
+    saveBtn.type = 'submit';
+    saveBtn.disabled = locked || stale;
+    form.append(titleLabel, detailLabel, cancel, saveBtn);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (locked || current?.revision !== stateEdit.baseRevision) {
+        redraw();
+        return;
+      }
+      const title = stateEdit.draft.title.trim();
+      if (!title) {
+        titleField.setCustomValidity('请写下这条前提');
+        titleField.reportValidity();
+        return;
+      }
+      const detail = stateEdit.draft.detail.trim();
+      const nextItem = { id: stateEdit.id, title, ...(detail ? { detail } : {}) };
+      const existing = (current?.premises ?? []).map(p => ({ ...p }));
+      const existsInLatest = existing.some(p => p.id === stateEdit.id);
+      const nextItems = existsInLatest
+        ? existing.map(p => (p.id === stateEdit.id ? nextItem : p))
+        : [...existing, nextItem];
+      commit(nextItems, stateEdit.baseRevision);
+    };
+    section.append(form);
+    queueMicrotask(() => {
+      if (sheet.open && !locked && !stale) titleField.focus();
+    });
+  }
+
+  function redraw() {
+    const items = current?.premises ?? [];
+    list.replaceChildren();
+    hint.textContent = editable
+      ? '开场前已定好的规矩和边界会保留进最终方案；不对可以直接修改、移除或补充。'
+      : '以下开场前已定前提已随访谈一并保存。';
+    add.hidden = !editable || Boolean(editing) || items.length >= 12;
+    done.hidden = Boolean(editing);
+
+    const editMissingFromServer = Boolean(editing && !editing.isNew && !items.some(p => p.id === editing.id));
+    const displayItems = editing && (editing.isNew || editMissingFromServer)
+      ? [...items, { id: editing.id, title: editing.draft.title, detail: editing.draft.detail }]
+      : items;
+    if (!displayItems.length) {
+      const empty = el('li');
+      empty.append(el('span', '—', 'idea-number'), el('div', '当前没有已登记的开场前提。'));
+      list.append(empty);
+      return;
+    }
+    displayItems.forEach((item, i) => {
+      const li = el('li');
+      li.value = i + 1;
+      li.append(el('span', String(i + 1).padStart(2, '0'), 'idea-number'));
+      const section = el('div');
+      const controls = el('div', '', 'idea-actions');
+      if (editing && editing.id === item.id) {
+        editor(editing, section);
+      } else {
+        section.append(el('h3', item.title));
+        if (item.detail) section.append(el('p', item.detail));
+        if (editable && !editing) {
+          const baseRevision = current.revision;
+          controls.append(
+            button('修改', () => {
+              editing = {
+                id: item.id,
+                isNew: false,
+                baseRevision,
+                original: { ...item },
+                draft: { title: item.title, detail: item.detail ?? '' },
+                saveError: false
+              };
+              redraw();
+            }),
+            button('移除', () => {
+              const nextItems = items.filter(p => p.id !== item.id);
+              commit(nextItems, baseRevision);
+            })
+          );
+        }
+      }
+      if (editing) controls.hidden = true;
+      li.append(section, controls);
+      list.append(li);
+    });
+  }
+
+  trigger.addEventListener('click', () => {
+    if (sheet.open || !current) return;
+    editing = null;
+    redraw();
+    sheet.showModal();
+  });
+  add.addEventListener('click', () => {
+    if (!editable || editing || (current?.premises?.length ?? 0) >= 12) return;
+    editing = {
+      id: 'user-premise-' + crypto.randomUUID().slice(0, 8),
+      isNew: true,
+      baseRevision: current.revision,
+      original: null,
+      draft: { title: '', detail: '' },
+      saveError: false
+    };
+    redraw();
+  });
+  close.addEventListener('click', () => sheet.close());
+  done.addEventListener('click', () => sheet.close());
+
+  return {
+    sync(tree, options = {}) {
+      const previousSession = current?.session_id;
+      const previousRevision = current?.revision;
+      const previousEditable = editable;
+      current = tree;
+      editable = Boolean(options.editable);
+      onSave = options.onSave ?? null;
+      if (previousSession && tree?.session_id !== previousSession) {
+        editing = null;
+        seenPremises = false;
+      }
+      const items = tree?.premises ?? [];
+      if (editing?.isNew) {
+        const serverItem = items.find(p => p.id === editing.id);
+        if (serverItem) {
+          if (serverItem.title === editing.draft.title.trim() && (serverItem.detail ?? '') === editing.draft.detail.trim()) {
+            editing = null;
+          } else {
+            // Keep editing.original as null so conflict notice renders latest serverItem until user confirms rebase.
+            editing.isNew = false;
+          }
+        }
+      }
+      if (items.length) seenPremises = true;
+      bar.hidden = !items.length && !(seenPremises && editable);
+      if (items.length) {
+        trigger.textContent = summaryText(items);
+        trigger.title = items.map(p => p.title).join('；');
+      } else if (seenPremises && editable) {
+        trigger.textContent = '开场前提（0）· 添加';
+        trigger.title = '重新添加开场前已定前提';
+      }
+      if (sheet.open) {
+        if (!editing) {
+          if (!items.length && !editable) sheet.close();
+          else redraw();
+        } else if (tree?.revision !== previousRevision || editable !== previousEditable) {
+          redraw();
+        }
       }
     }
   };

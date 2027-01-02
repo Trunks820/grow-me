@@ -18,6 +18,7 @@ import {
   assertWritable,
   validateTree,
   submitRound,
+  updatePremises,
   editDecision,
   reopenDecision,
   publishRound,
@@ -784,7 +785,7 @@ async function serve(arg, output) {
           return json(res, 200, { revision: tree.revision, gap_check: progress.gapCheck,
             ...(runtimeLog.gapTiming && { gap_timing: runtimeLog.gapTiming }) });
         }
-        if (['choice','checking'].includes(progress.gapCheck) && ['/round', '/finish'].includes(url.pathname))
+        if (['choice','checking'].includes(progress.gapCheck) && ['/round', '/finish', '/premises'].includes(url.pathname))
           throw new InputError('请通过 /gap-check 提交本次结果或跳过查漏。', 409);
         if (url.pathname === '/document/control') {
           if (data.action === 'request_ideas') {
@@ -841,6 +842,10 @@ async function serve(arg, output) {
         }
         if (url.pathname === '/submit') save(submitRound(tree, data), 'submit');
         else if (url.pathname === '/request-plan') requestPlan(data);
+        else if (url.pathname === '/premises') {
+          const next = updatePremises(tree, data);
+          if (next !== tree) save(next, 'premises');
+        }
         else if (url.pathname === '/decision') save(editDecision(tree, data), 'review');
         else if (url.pathname === '/reopen') save(reopenDecision(tree, data), 'reopen');
         else if (url.pathname === '/round') {

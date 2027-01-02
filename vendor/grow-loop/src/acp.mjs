@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { resolveSpawnSpec, killProcessTree } from './cli.mjs';
 
 const MAX_FRAME = 2 * 1024 * 1024;
-const fail = (code, message) => Object.assign(new Error(message), { code });
+const fail = (code, message, extra) => Object.assign(new Error(message), { code, ...extra });
 const protocolError = () => fail('ACP_PROTOCOL', 'ACP 消息不符合协议，已停止本次调用。');
 const isText = v => typeof v === 'string' && v.length > 0 && v.length <= 512 && !/[\r\n\0]/.test(v);
 const isReadOnly = value => /^(?:read[-_]?only|permission-profile:read-only)$/i.test(value);
@@ -70,13 +70,30 @@ function transport(command, cwd, env, timeoutMs, signal, update) {
     const { resolve, reject, method } = pending;
     pending = null;
     if (msg.error) {
-      const auth = msg.error.code === -32000 || /unauthenticated|not logged in|authentication required|invalid api key/i.test(msg.error.message);
-      const quota = /\b429\b|quota|rate.limit|out of credits/i.test(msg.error.message);
+      const rpcCode = msg.error.code;
+      const messageOnly = String(msg.error.message ?? '');
+      const extra = typeof msg.error.data === 'string'
+        ? msg.error.data
+        : (msg.error.data && typeof msg.error.data === 'object' ? JSON.stringify(msg.error.data) : '');
+      const text = `${messageOnly} ${extra}`;
+      const auth = rpcCode === -32000 || rpcCode === 401 ||
+        /\b401\b|missing[-_ ]?credential|invalid[-_ ]?credential|invalid[-_ ]?(?:access[-_ ]?|api[-_ ]?)?token|expired[-_ ]?token|unauthenticated|not[-_ ]?authenticated|not[-_ ]?logged[-_ ]?in|authentication[-_ ]?(?:required|failed)|unauthorized|invalid[-_ ]?api[-_ ]?key|DEEPSEEK_API_KEY|sign[-_ ]?in|please log in|未登录|需要登录|认证失败|鉴权失败/i.test(text);
+      const permission = rpcCode === 403 ||
+        /\b403\b|permission[-_ ]?denied|access[-_ ]?(?:is[-_ ]?)?denied|forbidden|not[-_ ]?allowed|not[-_ ]?permitted|policy[-_ ]?(?:denied|rejected)|operation[-_ ]?not[-_ ]?permitted|\b(?:EACCES|EPERM)\b|os error 5\b|approval[ _-]policy\W{1,16}(?:is\s+)?never\b|禁止(?:申请|请求)?审批|拒绝访问|访问被拒绝|权限不足|无权限|禁止访问/i.test(text);
+      const quota = rpcCode === 429 ||
+        /\b429\b|quota|rate[-_ ]?limit|too[-_ ]?many[-_ ]?requests|out of credits|insufficient[-_ ]?balance|usage[-_ ]?limit|额度不足|限流/i.test(text);
       const missing = ['session/resume', 'session/load'].includes(method) &&
-        /not found|does not exist|expired|unknown session/i.test(String(msg.error.message));
+        /not found|does not exist|expired|unknown session/i.test(text);
+      const prePrompt = ['initialize', 'session/new', 'session/set_model', 'session/set_config_option', 'session/set_mode'].includes(method);
+      // Never inspect serialized error.data or allow arbitrary gaps between subject and error phrase.
+      const unsupported = rpcCode === -32601 || (prePrompt && (
+        rpcCode === -32602 ||
+        /\b(?:(?:unknown|invalid|unsupported)\s+(?:method|model|option|config(?:uration)?|mode|param(?:eter)?s?|protocol|capability)|(?:method|model|option|config(?:uration)?|mode|param(?:eter)?s?|protocol|capability)\s+(?:is\s+)?(?:not\s+supported|unsupported|not\s+implemented|unknown|invalid|not\s+found))\b/i.test(messageOnly)
+      ));
       reject(auth ? fail('ACP_AUTH', '需要先在原工具登录。') :
+        permission ? fail('ACP_PERMISSION', '工具拒绝了所需权限，未自动重试。') :
         quota ? fail('ACP_QUOTA', '工具的额度不足或请求被限流。') :
-        msg.error.code === -32601 ? fail('ACP_UNSUPPORTED', '当前版本没有所需接口。') :
+        unsupported ? fail('ACP_UNSUPPORTED', '当前版本没有所需接口或不支持该协商参数。') :
         missing ? fail('ACP_RESUME', '原会话已失效。请核对改动后用 --fresh。') :
         fail('ACP_RPC', 'ACP ' + method + ' 失败。请检查工具登录、参数和版本。'));
     } else if (!msg.result || typeof msg.result !== 'object' || Array.isArray(msg.result)) {
@@ -130,7 +147,7 @@ async function prepareSession(rpc, info, id, { model, effort, readOnly }) {
   const option = category => options.find(o => o.category === category && o.type === 'select');
   async function configure(category, value) {
     const opt = option(category);
-    if (!opt || !values(opt).includes(value)) throw fail('ACP_CONFIG', '工具没有声明所选的 ' + category + '。');
+    if (!opt || !values(opt).includes(value)) throw fail('ACP_CONFIG', '工具没有声明所选的 ' + category + '。', { fallbackEligible: true });
     if (opt.currentValue === value) return;
     const changed = await rpc.call('session/set_config_option', { sessionId: id, configId: opt.id, value });
     if (!Array.isArray(changed.configOptions)) throw protocolError();
@@ -141,7 +158,7 @@ async function prepareSession(rpc, info, id, { model, effort, readOnly }) {
     if (option('model')) await configure('model', model);
     else if (info.models?.availableModels?.some(m => m.modelId === model)) {
       if (info.models.currentModelId !== model) await rpc.call('session/set_model', { sessionId: id, modelId: model });
-    } else throw fail('ACP_CONFIG', '工具没有声明所选的模型。');
+    } else throw fail('ACP_CONFIG', '工具没有声明所选的模型。', { fallbackEligible: true });
   }
   if (effort) await configure('thought_level', effort);
   if (readOnly) {

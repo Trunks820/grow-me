@@ -29,6 +29,24 @@ export const CORE_IDEAS_NODE = 'core-ideas';
 
 export const decisionId = id =>
   /^[a-z\d_-]+$/i.test(id) ? 'decided-' + id : 'decided~' + chapterAnchor(id);
+export const premiseId = id => 'premise-' + id;
+export const premiseDecisionText = (body, followup = '') =>
+  ['开场前提（开场前已定）：' + body, followup].filter(Boolean).join('\n');
+
+export function premisesCard(tree) {
+  const list = tree?.premises ?? [];
+  if (!list.length) return '';
+  const items = list.map(item => {
+    const hasDetail = typeof item.detail === 'string' && item.detail.trim().length > 0;
+    const head = hasDetail
+      ? `<p><span class="question-origin">开场前提</span> <strong data-field="question">${escape(item.title)}</strong></p>`
+      : `<p><span class="question-origin" data-field="question">开场前已定前提</span></p>`;
+    const body = hasDetail ? item.detail : item.title;
+    return `<li id="${escape(premiseId(item.id))}" data-kind="decision" data-origin="premise">${head}<div class="frozen-answer" data-field="answer">${escape(body).replaceAll('\r', '&#13;')}</div></li>`;
+  });
+  return `<section id="pre-interview-premises" class="premises-card" data-premises-record="v2"><h3>开场前已定前提</h3><ul>${items.join('\n')}</ul></section>`;
+}
+
 // Expected confirmed decisions as chapter rendering emits them, keyed by decision ID.
 export function expectedDecisionsForTree(tree, { chapterId = null } = {}) {
   const nodes = tree?.nodes ?? [],
@@ -39,7 +57,7 @@ export function expectedDecisionsForTree(tree, { chapterId = null } = {}) {
     selectedNodes = chapterId
       ? (chapters(tree).find(c => c.id === chapterId)?.nodes ?? [])
       : nodes.filter(node => !replaced.has(node.id));
-  return new Map(
+  const map = new Map(
     selectedNodes
       .filter(node => !inFlight.has(node.id) && node.answer && !isUnresolved(node.answer))
       .map(node => {
@@ -62,6 +80,22 @@ export function expectedDecisionsForTree(tree, { chapterId = null } = {}) {
         ];
       })
   );
+  if (!chapterId) {
+    for (const item of tree?.premises ?? []) {
+      const hasDetail = typeof item.detail === 'string' && item.detail.trim().length > 0;
+      const body = hasDetail ? item.detail : item.title;
+      map.set(premiseId(item.id), {
+        question: hasDetail ? normalizeTaskSpace(item.title) : '开场前已定前提',
+        decision: premiseDecisionText(body),
+        choices: [],
+        answer: body,
+        followup: '',
+        supersededBy: [],
+        chapterAnchor: null
+      });
+    }
+  }
+  return map;
 }
 // Expected frozen source nodes (including pending/deferred transcripts) mapped to their chapter anchor.
 export function expectedSourceNodesForTree(tree, { chapterId = null } = {}) {

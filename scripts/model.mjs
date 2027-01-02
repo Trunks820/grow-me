@@ -61,6 +61,28 @@ export function validateAnswer(node, answer, modern = true) {
   );
 }
 // Only the final browser save can add the user's list to the original proposal.
+function validatePremises(tree) {
+  const list = tree.premises;
+  if (list === undefined) return;
+  requireValue(Array.isArray(list) && list.length <= 12, '开场前提最多十二条');
+  const nodeIds = new Set((tree.nodes ?? []).map(n => n?.id));
+  const seen = new Set();
+  for (const item of list) {
+    requireValue(
+      keys(item, ['id', 'title', 'detail']) &&
+        typeof item.id === 'string' &&
+        /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(item.id) &&
+        !seen.has(item.id) &&
+        !nodeIds.has(item.id) &&
+        nonempty(item.title) &&
+        [...item.title].length <= 200 &&
+        (item.detail === undefined || (typeof item.detail === 'string' && [...item.detail].length <= 2000)),
+      '请检查开场前提的编号（需唯一且不与题目重名）、标题和说明'
+    );
+    seen.add(item.id);
+  }
+}
+
 function validateIdeas(tree) {
   const core = tree.core_ideas;
   const active = tree.status === 'active';
@@ -69,6 +91,7 @@ function validateIdeas(tree) {
     Array.isArray(core.proposed) && core.proposed.length <= 5, '核心想法最多归纳五条');
   const states = decisionStates(tree.nodes);
   const refined = supersededBy(tree.nodes);
+  const premiseIds = new Set((tree.premises ?? []).map(p => p.id));
   const original = new Map();
   function check(item) {
     requireValue(keys(item, ['id', 'title', 'reason', 'sources']) &&
@@ -80,9 +103,9 @@ function validateIdeas(tree) {
   for (const idea of core.proposed) {
     check(idea);
     requireValue(!original.has(idea.id) && !idea.id.startsWith('user-') && nonempty(idea.reason) &&
-      idea.sources.length && idea.sources.every(id => states.get(id) === 'confirmed' &&
-        (!refined.has(id) || refined.get(id).every(n => idea.sources.includes(n.id)))),
-      '核心想法需要唯一编号、理由和仍有效的已确认回答');
+      idea.sources.length && idea.sources.every(id => premiseIds.has(id) || (states.get(id) === 'confirmed' &&
+        (!refined.has(id) || refined.get(id).every(n => idea.sources.includes(n.id))))),
+      '核心想法需要唯一编号、理由和仍有效的已确认回答或开场前提');
     original.set(idea.id, idea);
   }
   if (active) return;
@@ -113,7 +136,7 @@ export function validateTree(tree) {
       'current_round',
       'status',
       'nodes',
-      ...(tree.schema_version === 2 ? ['core_ideas'] : [])
+      ...(tree.schema_version === 2 ? ['core_ideas', 'premises'] : [])
     ]),
     'unknown tree field'
   );
@@ -277,6 +300,7 @@ export function validateTree(tree) {
     tree.nodes.some(n => n.round === tree.current_round),
     'current round has no nodes'
   );
+  if (tree.premises !== undefined) validatePremises(tree);
   if (tree.core_ideas !== undefined) validateIdeas(tree);
   return tree;
 }
@@ -359,6 +383,27 @@ function markEffectiveRephraseImpact(beforeTree, nextTree, mutatedIds) {
       }
     }
   }
+}
+export function updatePremises(tree, body) {
+  const next = prepare(tree, body.expected_revision);
+  requireValue(Array.isArray(body.premises), 'premises must be an array');
+  const cleaned = body.premises.map(item => {
+    requireValue(item && typeof item === 'object' && !Array.isArray(item), 'invalid premise');
+    const copy = structuredClone(item);
+    if (copy.detail !== undefined && typeof copy.detail === 'string' && !copy.detail.trim()) {
+      delete copy.detail;
+    }
+    return copy;
+  });
+  if (cleaned.length) next.premises = cleaned;
+  else delete next.premises;
+  validatePremises(next);
+  const canonical = list => list.map(p => ({ id: p.id, title: p.title, ...(p.detail !== undefined ? { detail: p.detail } : {}) }));
+  if (JSON.stringify(canonical(cleaned)) === JSON.stringify(canonical(tree.premises ?? []))) {
+    return tree;
+  }
+  next.revision++;
+  return validateTree(next);
 }
 export function editDecision(tree, body) {
   const next = prepare(tree, body.expected_revision),

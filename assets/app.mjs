@@ -1,5 +1,5 @@
 import { createDecisionTree } from './tree.mjs';
-import { createIdeaSheet } from './ideas.mjs';
+import { createIdeaSheet, createPremisesSheet } from './ideas.mjs';
 import { chapters, displayAnswer } from './topics.mjs';
 import { publicError, assistantConnection, reviewComparison, gapTimeoutMs } from './presentation.mjs';
 import {
@@ -410,6 +410,7 @@ function button(label, action, primary = false) {
   return b;
 }
 const ideaSheet = createIdeaSheet({ el, button });
+const premisesSheet = createPremisesSheet({ el, button });
 let shownOffer = null;
 function docAction(action, detail = {}) {
   return act(async () => {
@@ -1256,6 +1257,12 @@ function render() {
       header = reminderButton.closest('header');
     assistantDisplay = assistantStatus();
     ideaSheet.sync(state, saveOffered() && !stopped);
+    premisesSheet.sync(state, {
+      editable: state.schema_version === 2 && state.status === 'active' && !stopped && !['choice', 'checking'].includes(gapCheck),
+      onSave: (premises, expectedRevision) => act(async () => {
+        await post('/premises', { expected_revision: expectedRevision ?? state.revision, premises });
+      })
+    });
     header.querySelector('#heartbeat-work')?.remove();
     reminderButton.classList.toggle('needs-attention', assistantDisplay === 'paused');
     card.replaceChildren();
@@ -2046,7 +2053,7 @@ window.addEventListener('beforeunload', event => {
   }
 });
 document.addEventListener('keydown', event => {
-  if (picker.open || document.querySelector('#ideas-sheet').open) return;
+  if (picker.open || document.querySelector('#ideas-sheet').open || document.querySelector('#premises-sheet').open) return;
   if (!state || busy || stopped || event.defaultPrevented || event.isComposing) return;
   if (event.key === 'Escape') {
     // A held key must not skip Mochi's reply and then cancel the countdown it started.

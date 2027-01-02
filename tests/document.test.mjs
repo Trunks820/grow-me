@@ -6,7 +6,7 @@ import{mkdtempSync,writeFileSync,readFileSync,mkdirSync,rmSync,realpathSync,exis
 import { EOL, tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import{createServer}from'node:net';import{fingerprint}from'../scripts/document.mjs';import{chapters}from'../assets/topics.mjs';
+import{createServer}from'node:net';import{fingerprint,validateDocument}from'../scripts/document.mjs';import{chapters}from'../assets/topics.mjs';
 import { readTaskText } from '../scripts/read-task.mjs';
 import { validateTask } from '../scripts/validate-task.mjs';
 import { decisionId, renderChapter } from '../scripts/render-chapter.mjs';
@@ -186,7 +186,7 @@ function handoffFixture(t, customize = () => {}) {
         <li></li><li>&nbsp;</li>
       </ul></div>
       <p>报名后发送<strong>一条</strong>通知。</p><span data-field="status">planned</span>
-    </div><article data-kind="phase" id="W1" data-requirements="R1" data-criteria="AC1">
+    </div><article data-kind="phase" id="W1" data-requirements="R1" data-criteria="AC1" data-questions="deferred~topic-5f855b9a00200025002065f695f4 Q2">
       <h3>记录报名</h3><p data-field="goal">保存报名回执。</p>
       <ul data-field="effects"><li>　无&nbsp;</li></ul>
     </article><p data-kind="work" id="W3">整理操作说明</p>
@@ -236,11 +236,24 @@ test('AC7 final assembly exports ordered packs and question assignments with an 
   await s.assemble('--existing');
   assert.deepEqual(readFileSync(s.file), finalHtml);
   assert.deepEqual(JSON.parse(readFileSync(s.manifest, 'utf8')), manifest);
+
+  // Multi-package v2 plans reject unlinked pending questions instead of dumping them into W1.
+  s.put('plan', 'plan', s.plan.replace(' data-questions="deferred~topic-5f855b9a00200025002065f695f4 Q2"', ''));
+  await assert.rejects(s.assemble(), {
+    stderr: /待定问题未关联开发项：deferred~topic-5f855b9a00200025002065f695f4、Q2.*data-questions="deferred~topic-5f855b9a00200025002065f695f4 Q2"/
+  });
+  // Legacy HTML without data-handoff-format="2" retains the original first-root fallback.
+  const legacyPage = finalHtml.toString('utf8')
+    .replace(' data-handoff-format="2"', '')
+    .replace(' data-questions="deferred~topic-5f855b9a00200025002065f695f4 Q2"', '');
+  const legacyReport = validateTask(legacyPage, { handoff: true });
+  assert.equal(legacyReport.valid, true);
+  assert.deepEqual(legacyReport.packs.find(p => p.id === 'W1').open_question_ids, ['deferred~topic-5f855b9a00200025002065f695f4', 'Q2']);
 });
 
 test('shared questions keep one source ID and missing setup stays in the acceptance steps', async t => {
   const s = handoffFixture(t);
-  s.put('plan', 'plan', s.plan.replace('id="W1"', 'id="W1" data-questions="Q1"') +
+  s.put('plan', 'plan', s.plan.replace('data-questions="deferred~topic-5f855b9a00200025002065f695f4 Q2"', 'data-questions="deferred~topic-5f855b9a00200025002065f695f4 Q1 Q2"') +
     '<p id="C1" data-kind="constraint" data-global="true">不得重复通知。</p>');
   s.put('acceptance', 'acceptance', s.acceptance.replace('报名成功后', '待核实运行命令。报名成功后') +
     '<article id="AC3" data-kind="criterion" data-final="true" data-requirements="R1">并发报名一次。<span data-field="evidence" data-evidence="log">证据：日志</span><span data-field="status">unverified</span></article>');
@@ -275,7 +288,7 @@ test('confirmed answers reach linked packs verbatim and unlinked answers stay in
     put(html);
   }
   const joint = decisionId('待定 % 时间');
-  const plan = refs => `<article data-kind="work" id="W1" data-requirements="R1" data-criteria="AC1"><h3>记录报名</h3><span data-field="status">planned</span></article>
+  const plan = refs => `<article data-kind="work" id="W1" data-requirements="R1" data-criteria="AC1" data-questions="pending-topic-0062-1 Q1 Q2"><h3>记录报名</h3><span data-field="status">planned</span></article>
     <article data-kind="work" id="W2" data-depends="W1" data-criteria="AC2" data-decisions="${refs}"><h3>发送通知</h3><span data-field="status">planned</span></article>`;
   s.put('plan', 'plan', plan(`${joint} ${joint}`));
   await s.assemble();
@@ -295,6 +308,39 @@ test('confirmed answers reach linked packs verbatim and unlinked answers stay in
   const page = readFileSync(s.file, 'utf8');
   assert.equal((page.match(/data-kind="decision"/g) || []).length, 2);
   assert.deepEqual(validateTask(page, { handoff: true }).packs, manifest.packs);
+
+  // Global constraints carry their text to all packs, but only explicitly linked constraints inherit decisions in v2.
+  const globalHtml = page
+    .replace('<article data-kind="work" id="W1"', '<p id="C-glob" data-kind="constraint" data-global="true" data-sources="' + decisionId('a') + '">全局限流约束。</p><article data-kind="work" id="W1" data-constraints="C-glob"');
+  const globalV2 = validateTask(globalHtml, { handoff: true });
+  assert.equal(globalV2.valid, true);
+  assert.equal(globalV2.packs.find(p => p.id === 'W1').decisions?.some(d => d.question === 'a 的真实问题'), true);
+  assert.equal(globalV2.packs.find(p => p.id === 'W2').decisions?.some(d => d.question === 'a 的真实问题'), false);
+  assert.deepEqual(globalV2.packs.find(p => p.id === 'W2').preserve_behaviors, ['C-glob · 全局限流约束。']);
+  assert.ok(globalV2.warnings.some(w => w.includes('全局约束自动继承时未向未显式引用的工作包展开来源决定') && w.includes('decided-a')));
+  // A decision referenced only by an unlinked global constraint (plus its superseded-by chain) gets one omission warning, not duplicate unlinked warnings.
+  const globalOnlyHtml = page
+    .replace('<article data-kind="work" id="W1"', '<p id="C-glob" data-kind="constraint" data-global="true" data-sources="' + decisionId('a') + '">全局限流约束。</p><article data-kind="work" id="W1"')
+    .replace(`id="${decisionId('a')}" data-kind="decision"`, `id="${decisionId('a')}" data-kind="decision" data-superseded-by="${joint}"`);
+  const globalOnly = validateTask(globalOnlyHtml, { handoff: true });
+  assert.equal(globalOnly.valid, true);
+  assert.equal(globalOnly.warnings.filter(w => w.includes('decided-a')).length, 1);
+  assert.ok(globalOnly.warnings.some(w => w.includes('全局约束自动继承时未向未显式引用的工作包展开来源决定') && w.includes('decided-a')));
+  // Global omitted-source recursion must not depend on package declaration order when one pack cites a follow-up decision.
+  const orderA = page
+    .replace('<article data-kind="work" id="W1"', '<p id="C-glob" data-kind="constraint" data-global="true" data-sources="' + decisionId('a') + '">全局限流约束。</p><article data-kind="work" id="W1" data-decisions="' + joint + '"')
+    .replace(`data-decisions="${joint} ${joint}"`, '')
+    .replace(`id="${decisionId('a')}" data-kind="decision"`, `id="${decisionId('a')}" data-kind="decision" data-superseded-by="${joint}"`);
+  const orderB = orderA.replace(
+    /(<article data-kind="work" id="W1"[\s\S]*?<\/article>)\s*(<article data-kind="work" id="W2"[\s\S]*?<\/article>)/,
+    '$2\n$1'
+  );
+  const warnA = validateTask(orderA, { handoff: true }).warnings.find(w => w.includes('全局约束自动继承'));
+  const warnB = validateTask(orderB, { handoff: true }).warnings.find(w => w.includes('全局约束自动继承'));
+  assert.equal(warnA, warnB);
+  assert.ok(warnA.includes('decided-a') && warnA.includes(joint));
+  const globalV1 = validateTask(globalHtml.replace(' data-handoff-format="2"', ''), { handoff: true });
+  assert.equal(globalV1.packs.find(p => p.id === 'W2').decisions?.some(d => d.question === 'a 的真实问题'), true);
 
   for (const [refs, error] of [
     [decisionId('b'), /W2: missing reference decided-b/],
@@ -375,19 +421,108 @@ test('localized status, question labels and criterion rows preserve the manifest
   const row = `<tr ${criterion}><th scope="row">${scope}</th><td>${action}</td><td>${result}${proof}</td>
     <td><span data-field="status" data-status="unverified"><strong>还没验</strong></span></td></tr>`;
   s.put('acceptance', 'acceptance', row);
-  await s.assemble();
-  assert.deepEqual(readFileSync(s.manifest), manifest);
+  const { stdout: rowOut } = await s.assemble();
+  const rowManifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  const oldManifest = JSON.parse(manifest);
+  // Single-package plans auto-assign unlinked pending questions with a warning, and 4-cell rows format cleanly.
+  assert.ok(JSON.parse(rowOut).warnings.some(w => w.includes('已自动归入唯一工作包 W1')));
+  assert.deepEqual(rowManifest.packs[0].open_questions, oldManifest.packs[0].open_questions);
+  assert.deepEqual(rowManifest.packs[0].acceptance_details, oldManifest.packs[0].acceptance_details);
+  assert.equal(rowManifest.packs[0].acceptance_criteria[0],
+    `AC1 · ${scope}\n    - 操作：${action}\n    - 预期：${result}\n    - 证据：消息页截图`);
+  assert.doesNotMatch(rowManifest.packs[0].acceptance_criteria[0], /还没验|unverified/);
   const page = readFileSync(s.file, 'utf8');
   assert.match(page, /现在到哪了<\/span><p>方案定好了，开发还没开始。/);
   assert.match(page, /下一步<\/span><p>先保存报名回执。/);
   assert.match(page, /还没定的（3 件）/);
-  const structured = page.replace(goal, '<div data-field="goal"><ul><li>保存报名回执。</li></ul>' +
-    '<details><summary>技术细节</summary><p>重复请求复用回执。</p></details></div>' +
-    '<p data-field="check">联调前核实模板。</p>');
+  // Unmarked <details> keeps its original heading; explicit data-field="reference" marks technical reference.
+  const structured = page
+    .replace(requirement, requirement + '<div id="P1" data-kind="setup">准备未报名的测试账号。</div>')
+    .replace(goal, '<div data-field="goal"><ul><li>保存报名回执。</li><li>重复提交复用已有回执。</li></ul>' +
+      '<details><summary>技术细节</summary><p>硬契约：失败只重试通知。</p></details>' +
+      '<details data-field="reference"><summary>技术参考</summary><p>优先复用消息中心。</p></details></div>' +
+      '<p data-field="check">联调前核实模板。</p><p data-field="check">确认测试环境队列开关。</p>')
+    .replace(`<tr ${criterion}><th scope="row">${scope}</th><td>${action}</td>`,
+      `<tr ${criterion} data-setup="P1"><th scope="row">${scope}</th><td><ol><li>提交有效报名。</li><li>打开站内消息。</li></ol><details><summary>命令</summary><pre>npm run dev\nnpm run check</pre></details></td>`);
   const [pack] = validateTask(structured, { handoff: true }).packs;
-  assert.match(pack.goal, /保存报名回执。.*重复请求复用回执。/);
-  assert.match(pack.goal, /实施前核实：联调前核实模板。/);
-  assert.deepEqual(pack.open_questions, JSON.parse(manifest).packs[0].open_questions);
+  assert.equal(pack.goal, [
+    '【业务目标】',
+    '  - 保存报名回执。',
+    '  - 重复提交复用已有回执。',
+    '  【技术细节】',
+    '  - 硬契约：失败只重试通知。',
+    '  【技术参考，可按实际代码调整】',
+    '  - 优先复用消息中心。',
+    '  【实施前核实】',
+    '  - 联调前核实模板。',
+    '  - 确认测试环境队列开关。'
+  ].join('\n'));
+  assert.equal(pack.acceptance_criteria[0], [
+    `AC1 · ${scope}`,
+    '    - 前提：准备未报名的测试账号。',
+    '    - 操作：',
+    '      1. 提交有效报名。',
+    '      2. 打开站内消息。',
+    '    - 命令：',
+    '      npm run dev',
+    '      npm run check',
+    `    - 预期：${result}`,
+    '    - 证据：消息页截图'
+  ].join('\n'));
+  assert.deepEqual(pack.open_questions, oldManifest.packs[0].open_questions);
+  // Regression checks for command/step ordering, loose block spacing, unmarked details/empty-body summary, and blank criterion/evidence rejection.
+  const orderedA = page.replace(
+    `<tr ${criterion}><th scope="row">${scope}</th><td>${action}</td>`,
+    `<tr ${criterion}><th scope="row">${scope}</th><td><ol><li>冻结<details><summary>命令</summary><pre>check-state</pre></details></li><li>解冻</li></ol></td>`
+  );
+  const orderedB = page.replace(
+    `<tr ${criterion}><th scope="row">${scope}</th><td>${action}</td>`,
+    `<tr ${criterion}><th scope="row">${scope}</th><td><ol><li>冻结</li><li>解冻<details><summary>命令</summary><pre>check-state</pre></details></li></ol></td>`
+  );
+  const acA = validateTask(orderedA, { handoff: true }).packs[0].acceptance_criteria[0];
+  const acB = validateTask(orderedB, { handoff: true }).packs[0].acceptance_criteria[0];
+  assert.notEqual(acA, acB);
+  assert.ok(acA.indexOf('check-state') < acA.indexOf('2. 解冻'));
+  assert.ok(acB.indexOf('2. 解冻') < acB.indexOf('check-state'));
+  const spaced = page
+    .replace(goal, '<div data-field="goal">额度 1<br>2 次告警<details><summary>禁止补发</summary></details><details><summary>技术参考（锁序必须先 A）</summary><p>说明</p></details></div>')
+    .replace(`<td>${action}</td>`, '<td>额度 1<br>2 次<table><tr><td>20</td><td>35</td></tr></table></td>')
+    .replace(`<td>${result}${proof}</td>`, `<td>告警 1<br>2 次${proof}</td>`);
+  const spacedPack = validateTask(spaced, { handoff: true }).packs[0];
+  assert.match(spacedPack.goal, /额度 1 2 次告警/);
+  assert.match(spacedPack.goal, /禁止补发/);
+  assert.match(spacedPack.goal, /【技术参考（锁序必须先 A）】/);
+  assert.doesNotMatch(spacedPack.goal, /可按实际代码调整/);
+  assert.match(spacedPack.acceptance_criteria[0], /额度 1 2 次 20 35/);
+  assert.match(spacedPack.acceptance_criteria[0], /告警 1 2 次/);
+  const blankEvidence = page.replace('证据：消息页截图', '证据：');
+  assert.ok(validateTask(blankEvidence, { handoff: true }).errors.some(e => e.includes('证据标记是空的')));
+  // Details-internal ordering (loose text + pre), paragraph spacing inside step details, evidence <br> spacing, and nested goal details semantics.
+  const detOrderA = page.replace(`<td>${action}</td>`, '<td><details><summary>步骤</summary>冻结<pre>check</pre>解冻</details></td>');
+  const detOrderB = page.replace(`<td>${action}</td>`, '<td><details><summary>步骤</summary>冻结解冻<pre>check</pre></details></td>');
+  assert.notEqual(
+    validateTask(detOrderA, { handoff: true }).packs[0].acceptance_criteria[0],
+    validateTask(detOrderB, { handoff: true }).packs[0].acceptance_criteria[0]
+  );
+  const nestedSpace = page
+    .replace(goal, '<div data-field="goal"><ul><li>锁 A<details><summary>仅限测试环境</summary><details data-field="reference"><summary>子参考</summary><p>锁 B</p></details></details>释放 A</li></ul></div>')
+    .replace(`<td>${action}</td>`, '<td><ol><li>检查<details><summary>说明</summary><p>1</p><p>2</p></details>3 次</li></ol></td>')
+    .replace('证据：消息页截图', '证据：1<br>2');
+  const nestedPack = validateTask(nestedSpace, { handoff: true }).packs[0];
+  assert.match(nestedPack.goal, /仅限测试环境/);
+  assert.match(nestedPack.goal, /【子参考（可按实际代码调整）】\n  - 锁 B/);
+  assert.ok(
+    nestedPack.goal.indexOf('锁 A') < nestedPack.goal.indexOf('仅限测试环境') &&
+    nestedPack.goal.indexOf('仅限测试环境') < nestedPack.goal.indexOf('锁 B') &&
+    nestedPack.goal.indexOf('锁 B') < nestedPack.goal.indexOf('释放 A')
+  );
+  assert.match(nestedPack.acceptance_criteria[0], /1 2 3 次/);
+  assert.match(nestedPack.acceptance_criteria[0], /- 证据：1 2/);
+  const blankCriterion = page.replace(
+    `<tr ${criterion}><th scope="row">${scope}</th><td>${action}</td><td>${result}${proof}</td>`,
+    `<tr ${criterion}><th scope="row"></th><td></td><td>${proof}</td>`
+  );
+  assert.ok(validateTask(blankCriterion, { handoff: true }).errors.includes('AC1: missing readable criterion text'));
   assert.match(page, /data-question-origin="user"><span [^>]*>你提的<\/span> 谁维护模板？/);
   assert.match(page, /<tbody><tr id="AC1"/);
   assert.match(page, /<details id="record-info" class="record-info">/);
@@ -659,4 +794,109 @@ test('an unanswered core-ideas question marks the ideas as not seen instead of h
   // The card opens the design view in either quoting, and the transcript says what the empty answer means.
   assert.ok(page.indexOf("data-kind='ideas'") < page.indexOf('class="chapter"'));
   assert.match(page, /核心想法：我归纳了 3 条，改哪条直接写，没意见回「行」。<\/span> <span class="question-origin">没答，核心想法标了没看过<\/span>/);
+});
+
+test('frozen pre-interview premises render as verifiable decisions, block unlinked handoff, and flow into manifest and core ideas', async t => {
+  const s = handoffFixture(t, tree => {
+    tree.premises = [
+      { id: 'readonly_db', title: '绝不改写真机库', detail: '只读副本核对，不触碰真实数据库' },
+      { id: 'keep_ui', title: '本轮不改左栏大界面' }
+    ];
+    tree.core_ideas = {
+      proposed: [{ id: 'I1', title: '守住只读边界', reason: '保护真机数据安全', sources: ['readonly_db'] }],
+      confirmed: true,
+      items: [{ id: 'I1', title: '守住只读边界', reason: '保护真机数据安全', sources: ['readonly_db'] }]
+    };
+  });
+  for (const { id, title } of s.status.source.chapters) {
+    const part = renderChapter(s.status, s.frozen, id, '<p>章节说明</p>');
+    s.put('chapter-' + id, 'chapter', part.html, { chapter_id: id, title, deferred_questions: part.deferred_questions });
+  }
+
+  // Missing link for premise-readonly_db and premise-keep_ui must fail final handoff validation!
+  await assert.rejects(s.assemble(), /开场前已定前提未关联开发项或约束：premise-readonly_db、premise-keep_ui/);
+
+  // Hand-written premises card is rejected when frozen premises exist.
+  s.put('design', 'design', `<section data-premises-record="v2"></section><p data-kind="requirement" id="R1">报名后发送通知</p>`);
+  await assert.rejects(s.assemble(), /开场前提由冻结记录生成/);
+
+  // Link premise-readonly_db on a global constraint and premise-keep_ui on the work package (or requirement).
+  s.put('design', 'design', `
+    <p data-kind="constraint" id="C1" data-global="true" data-sources="premise-readonly_db">任何回放与抽样只能读取只读副本，严禁写原库。</p>
+    <p data-kind="requirement" id="R1" data-sources="premise-keep_ui">报名后发送通知，且本轮不改左栏大界面</p>
+    <ul><li data-kind="question" id="Q1">谁维护<strong>通知模板</strong>？</li><li data-kind="question" id="Q2">谁确认交付日期？</li></ul>`);
+  await s.assemble();
+
+  const page = readFileSync(s.file, 'utf8');
+  const manifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  assert.match(page, /id="pre-interview-premises"[^>]*data-premises-record="v2"/);
+  assert.match(page, /id="premise-readonly_db"[^>]*data-kind="decision" data-origin="premise"/);
+  assert.match(page, /id="premise-keep_ui"[^>]*data-kind="decision" data-origin="premise"/);
+  assert.deepEqual(manifest.core_ideas.items[0].sources, ['premise-readonly_db']);
+  assert.ok(manifest.packs[0].preserve_behaviors.some(b => b.includes('C1 · 任何回放与抽样只能读取只读副本')));
+  const keepUiDecision = manifest.packs[0].decisions.find(d => d.question === '开场前已定前提');
+  assert.ok(keepUiDecision);
+  assert.equal(keepUiDecision.decision, '开场前提（开场前已定）：本轮不改左栏大界面');
+  assert.doesNotMatch(keepUiDecision.decision, /^你的原话：/);
+
+  // Bypass 1 closed: even without data-handoff-format="2" on --existing, unlinked premises still fail!
+  const downgradedUnlinked = page
+    .replace(' data-handoff-format="2"', '')
+    .replace(' data-sources="premise-keep_ui"', '');
+  writeFileSync(s.file, downgradedUnlinked);
+  await assert.rejects(s.assemble('--existing'), /开场前已定前提未关联开发项或约束：premise-keep_ui/);
+  // Bypass 2 closed: validateDocument (used by server ready & restart recovery) also blocks unlinked premises!
+  assert.throws(() => validateDocument(s.file, s.frozen), /开场前已定前提未关联开发项或约束：premise-keep_ui/);
+
+  // R5.1: validateDocument rejects invalid data-replaces with a nonexistent data-sources ref, and reports missing work ref without throwing TypeError.
+  const bogusReplace = page.replace(
+    'data-sources="premise-keep_ui"',
+    'data-replaces="premise-keep_ui" data-sources="decided-missing"'
+  );
+  writeFileSync(s.file, bogusReplace);
+  assert.throws(() => validateDocument(s.file, s.frozen), /missing reference decided-missing/);
+  const brokenWorkRef = page.replace('data-requirements="R1"', 'data-requirements="R_MISSING"');
+  writeFileSync(s.file, brokenWorkRef);
+  assert.throws(() => validateDocument(s.file, s.frozen), /missing reference R_MISSING/);
+
+  // R5.2: hiding the exact verbatim frozen premises card inside <template> while removing decision-contract markers still fails validateDocument and --existing!
+  const cardMatch = page.match(/<section id="pre-interview-premises"[\s\S]*?<\/section>/);
+  assert.ok(cardMatch);
+  const templateHidden = page
+    .replace(cardMatch[0], '<!--PREMISE_SLOT-->')
+    .replaceAll('data-decision-contract="v2"', '')
+    .replaceAll('data-interview-transcript="v2"', '')
+    .replaceAll('data-kind="decision"', 'data-legacy-decision="true"')
+    .replace('<!--PREMISE_SLOT-->', `<template>${cardMatch[0]}</template>`);
+  assert.ok(templateHidden.includes(cardMatch[0]));
+  writeFileSync(s.file, templateHidden);
+  assert.throws(() => validateDocument(s.file, s.frozen), /开场前已定前提与冻结记录不一致/);
+  await assert.rejects(s.assemble('--existing'), /开场前已定前提与冻结记录不一致/);
+
+  // R5.2b: hiding all work items inside <template> (while premises stay visible) must fail validateDocument and --existing!
+  const hiddenWork = page.replace(/(<section\b[^>]*id="plan-view"[^>]*>)([\s\S]*?)(<\/section>)/, '$1<template>$2</template>$3');
+  assert.notEqual(hiddenWork, page);
+  writeFileSync(s.file, hiddenWork);
+  assert.throws(() => validateDocument(s.file, s.frozen), /文档缺少 work/);
+  await assert.rejects(s.assemble('--existing'), /文档缺少 work/);
+  // Direct validateTask(decisionsOnly + checkPremiseLinks) with 0 visible work items also rejects unlinked premises.
+  assert.equal(validateTask(hiddenWork, { decisionsOnly: true, checkPremiseLinks: true }).valid, false);
+  // Missing ID on an extra decision element returns clean InputError (422), never a TypeError.
+  const idlessDecision = page.replace('</main>', '<div data-kind="decision"><span data-field="question">Q</span><span data-field="answer">A</span></div></main>');
+  writeFileSync(s.file, idlessDecision);
+  assert.throws(() => validateDocument(s.file, s.frozen), err => err.code === 422 && /decision does not match/.test(err.message));
+
+  // M5: replacing a premise via data-replaces warns when confirmed core_ideas still cites the retired premise.
+  const replacedPage = page.replace(
+    'data-global="true" data-sources="premise-readonly_db"',
+    'data-global="true" data-replaces="premise-readonly_db" data-sources="decided-a"'
+  );
+  const replacedReport = validateTask(replacedPage, { handoff: true });
+  assert.deepEqual(replacedReport.errors, []);
+  assert.equal(replacedReport.valid, true);
+  assert.ok((replacedReport.warnings ?? []).some(w => w.includes('核心想法') && w.includes('premise-readonly_db')));
+
+  // Tampering with the rendered frozen premises card fails validateDocument on re-assembly.
+  writeFileSync(s.file, page.replace('绝不改写真机库', '随便改写原库'));
+  await assert.rejects(s.assemble('--existing'), /开场前已定前提与冻结记录不一致/);
 });

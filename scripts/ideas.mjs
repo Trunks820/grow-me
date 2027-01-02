@@ -1,4 +1,4 @@
-import { decisionId } from './render-chapter.mjs';
+import { decisionId, premiseId } from './render-chapter.mjs';
 
 const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const line = item => [item.title, item.reason].filter(Boolean).join(' ');
@@ -13,8 +13,9 @@ export function ideasCard(tree) {
       core.proposed.map(item => '<li>' + escape(line(item)) + '</li>').join('') + '</ol></section>';
   }
   if (!core.items.length) return '';
+  const premiseIds = new Set((tree.premises ?? []).map(item => item.id));
   const entries = core.items.map(item => {
-    const refs = item.sources.map(decisionId);
+    const refs = item.sources.map(id => (premiseIds.has(id) ? premiseId(id) : decisionId(id)));
     const origin = refs.length ? 'data-sources="' + refs.join(' ') + '"' : 'data-origin="user"';
     return `<li data-kind="idea" id="idea-${item.id}" ${origin}><strong>${escape(item.title)}</strong> ${escape(item.reason)}</li>`;
   });

@@ -11,7 +11,7 @@ import { dirname, resolve, relative, isAbsolute, extname, basename } from 'node:
 import { InputError, finish } from './model.mjs';
 import { chapters } from '../assets/topics.mjs';
 import { publicError } from '../assets/presentation.mjs';
-import { expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
+import { expectedDecisionsForTree, expectedSourceNodesForTree, premisesCard } from './render-chapter.mjs';
 import { hasHtmlDecisionContract, validateTask, taskDefinitions } from './validate-task.mjs';
 import { ideasCard } from './ideas.mjs';
 
@@ -83,6 +83,12 @@ export function validateDocument(
     requireValue((!card || body.includes(card)) && JSON.stringify(ideas(content)) === JSON.stringify(ideas(card)),
       '核心想法与冻结确认记录不一致，请重新组装', 422);
   }
+  if (tree.premises?.length) {
+    const card = premisesCard(tree);
+    const premiseDefs = html => taskDefinitions(html).filter(d => d.kind === 'decision' && d.id?.startsWith('premise-'));
+    requireValue(body.includes(card) && JSON.stringify(premiseDefs(content)) === JSON.stringify(premiseDefs(card)),
+      '开场前已定前提与冻结记录不一致，请重新组装', 422);
+  }
   const required = [
     'design-view',
     'plan-view',
@@ -103,17 +109,15 @@ export function validateDocument(
   for (const tag of tags.filter(tag => /^<a\b/i.test(tag)))
     for (const match of tag.matchAll(/\shref\s*=\s*(["'])#(.*?)\1/gi))
       requireValue(ids.includes(decodeURIComponent(decode(match[2]))), '文档存在失效章节链接', 422);
-  if (!partial)
-    for (const [kind, pattern] of Object.entries({
-      requirement: /\sdata-kind\s*=\s*["']requirement["']/,
-      criterion: /\sdata-kind\s*=\s*["']criterion["']/,
-      work: /\sdata-kind\s*=\s*["'](?:work|phase)["']/
+  if (!partial) {
+    const defs = taskDefinitions(content);
+    for (const [label, ok] of Object.entries({
+      requirement: defs.some(d => d.kind === 'requirement'),
+      criterion: defs.some(d => d.kind === 'criterion'),
+      work: defs.some(d => d.kind === 'work' || d.kind === 'phase')
     }))
-      requireValue(
-        tags.some(tag => pattern.test(tag)),
-        '文档缺少 ' + kind,
-        422
-      );
+      requireValue(ok, '文档缺少 ' + label, 422);
+  }
   const anchors = new Set();
   const topics = new Map(chapters(tree).map(c => [c.id, c]));
   for (const id of partial ? selected : []) {
@@ -140,21 +144,26 @@ export function validateDocument(
       422
     );
   }
-  if (tree.schema_version === 2 && hasDecisionContract) {
+  if (tree.schema_version === 2 && (hasDecisionContract || (!partial && tree.premises?.length))) {
     const allExpected = expectedDecisionsForTree(tree);
     const requiredIds = new Set();
     for (const [id, decision] of allExpected) {
-      if (!partial || anchors.has(decision.chapterAnchor)) requiredIds.add(id);
+      if (hasDecisionContract) {
+        if (!partial || anchors.has(decision.chapterAnchor)) requiredIds.add(id);
+      } else if (id.startsWith('premise-')) {
+        requiredIds.add(id);
+      }
     }
-    const requiredSources = expectedSourceNodesForTree(tree);
-    if (partial) {
+    const requiredSources = hasDecisionContract ? expectedSourceNodesForTree(tree) : null;
+    if (partial && requiredSources) {
       for (const [id, anchor] of requiredSources) if (!anchors.has(anchor)) requiredSources.delete(id);
     }
     const check = validateTask(content, {
       expectedDecisions: allExpected,
       requiredDecisionIds: requiredIds,
       requiredSourceNodes: requiredSources,
-      decisionsOnly: true
+      decisionsOnly: true,
+      checkPremiseLinks: !partial && Boolean(tree.premises?.length)
     });
     requireValue(check.valid, check.errors.join('；'), 422);
   }

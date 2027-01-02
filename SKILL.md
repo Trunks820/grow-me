@@ -38,7 +38,7 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
 
 没有对应代码仓库或用户只要求基于给定材料做方案时，下文的项目调查、集中查代码和查运行命令均跳过。`workspace.mjs` 使用本次工作目录定位访谈；不要为交接追问路径、工具或环境。按已有材料写可核对的业务场景，不编造接口、命令或测试结果。
 
-1. 先摸一遍项目现状，读 [数据与 HTTP 合约](references/contract.md)（其中「Document handoff」和「Legacy compatibility」到用时再读），首轮只问影响范围最大的独立取舍，不为凑题重问已有决定。新题标 `chapter_id`（所属根节点 ID）。新访谈生成一次 UUID，恢复时保留。新访谈运行 `node "<skill>/scripts/workspace.mjs" --repo "<项目根目录>"`，在返回的 `meDir` 下以本次 UUID 新建独立目录，存放 `tree.json`、请求、草稿和默认输出。用户指定的方案输出位置优先。恢复时只用原回执路径，不挪动旧文件。
+1. 先摸一遍项目现状，读 [数据与 HTTP 合约](references/contract.md)（其中「Document handoff」和「Legacy compatibility」到用时再读），先梳理开场前本对话已确认的前提与红线并写入初始 `tree.json` 顶层的可选 `premises` 列表（每条含稳定 `id`、`title` 与可选 `detail`，网页顶部会展示供用户扫一眼确认或修正），首轮只问影响范围最大的独立取舍，不为凑题重问已有决定。新题标 `chapter_id`（所属根节点 ID）。新访谈生成一次 UUID，恢复时保留。新访谈运行 `node "<skill>/scripts/workspace.mjs" --repo "<项目根目录>"`，在返回的 `meDir` 下以本次 UUID 新建独立目录，存放 `tree.json`、请求、草稿和默认输出。用户指定的方案输出位置优先。恢复时只用原回执路径，不挪动旧文件。
 2. 读 [启动、短查询与恢复](references/runtime.md)，按 [Windows 命令](references/commands-windows.md) 或 [macOS/Linux 命令](references/commands-posix.md) 启动服务并保留回执与原文件路径。启动命令结束后立即短查，成功才把 URL 给用户。只有用户明确要求本次访谈「开启查漏」「双校验」时，按[保存前查漏](references/gap-check.md)登记，收尾才检查。默认关闭，不主动询问。
 3. 发布一轮或 offer 后等用户。预计是最后一轮时，先趁用户作答做第 4 步的集中查代码，再等：
    - **A. 后台命令结束能唤回 AI**（如 Claude Code）：用宿主后台启动 `check.mjs --wait`，然后结束本条回复；按事件回执继续。
@@ -52,7 +52,7 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
    - 只对会改变题目、选项或推荐的未知事实用 [计时入口](references/runtime.md#集中查代码) `work.mjs --fact` 定点只读。其余在预计末轮作答时用 `--final-round` 集中核实。依次从 `VERIFY.md`、`AGENTS.md`、README、已有脚本和配置找运行与测试命令，原样记下。缺失时在验收步骤标待核实，保留验收人和证据要求（[模板](references/verify-template.md)）。
    - 集中核对时看调用方、旧行为、并发和部分失败。涉及表或 SQL 时核实数据规模、频率、常用过滤排序与现有索引，按需评估扫描、往返和资源消耗。先保证语义和安全，性能目标须有依据。
    - 收尾前按最新决定走一遍关键场景。每步沿用前一步的状态和禁令，换人、换话题或换入口不自动解除限制。核对谁、哪个入口、哪一期受影响，不能从单笔扩大到整批或从一端推到全端。只追问会改变业务结果的缺口。改选只替换冲突部分，旧原话留档。
-   - 写验收时按[验收怎么写](references/writer-guide.md#验收怎么写)复查实际步骤，尤其是跨包联验和人验。找一个能通过验收却违背目标的反例，补能分辨它的步骤。按指引标记来源、替换关系和联验依赖。
+   - 写验收与拆包时按[验收怎么写](references/writer-guide.md#验收怎么写)复查实际步骤、取证可得性与交接边界：按真实环境与授权切分人验和 AI 验（依赖未定真机名单或现场样本的拆给人验，AI 验只用隔离假数据或固定样本），按包拆细公共准备，核对跨包联验、共享库/通知类副作用与多仓拆分（涉及多个独立 Git 仓库时建议按仓拆清单），逐项把 `premises` 中的开场前已定前提通过 `premise-<id>` 关联到对应约束、需求、验收或工作包（漏挂会拦住定稿）。找一个能通过验收却违背目标的反例，补能分辨它的步骤。按指引标记来源、替换关系和联验依赖。
    - 没有待追问的取舍时直接发普通 `offer`。仅在 `ideas_requested: true` 且 `ready_for_ai` 时按[核心想法](references/writer-guide.md#核心想法)归纳后放进最终 `offer`，不发 `core-ideas` 文字题，不代确认或保存。
    - 写作时再读合约的「Document handoff」、[写作指引](references/writer-guide.md)、[分章交付](references/progressive-writer.md)。本机技能目录已有 project-requirement-writer 时可借用写作建议，无需搜索或安装。格式与校验按 grow-me 执行，组装器自动套用页面。
    - 收到 `request_plan` 或查到 `plan_requested: true` 时，丢弃未发布题目，按当前答案准备 offer 并等待用户保存。

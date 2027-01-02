@@ -210,13 +210,24 @@ textarea:focus-visible {
 .phase,
 .work-item,
 .constraint,
-.chapter {
+.chapter,
+.premises-card {
   padding: 18px 21px;
   margin: 12px 0;
   background: var(--white);
   border: 1px solid var(--line);
   border-radius: 12px;
   min-width: 0;
+}
+.premises-card ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.premises-card li {
+  margin: 8px 0;
+}
+.premises-card li p {
+  margin: 0 0 4px;
 }
 .pending-list {
   margin: 0;
@@ -604,7 +615,8 @@ li {
     requirements: 'requirement',
     criteria: 'criterion',
     constraints: 'constraint',
-    depends: 'dependency', needs: 'dependency', setup: 'setup', sources: 'decision', replaces: 'decision'
+    depends: 'dependency', needs: 'dependency', setup: 'setup',
+    questions: 'question', decisions: 'decision', sources: 'decision', replaces: 'decision'
   };
   const nodes = () => [...record.querySelectorAll('[data-kind]')];
   const statusOf = el => {
@@ -627,6 +639,10 @@ li {
       work = items.filter(x => ['phase', 'work'].includes(x.dataset.kind));
     for (const el of items) {
       if (!el.id) errors.push(`定义缺少 ID：${el.dataset.kind}`);
+      for (const attr of ['questions', 'decisions']) {
+        if (Object.hasOwn(el.dataset, attr) && !['phase', 'work'].includes(el.dataset.kind))
+          errors.push(`${el.id} 仅工作项可使用 data-${attr}`);
+      }
       for (const [attr, type] of Object.entries(refs))
         for (const id of split(el.dataset[attr])) {
           const target = index.get(id);
@@ -664,6 +680,27 @@ li {
     for (const c of criteria.filter(x => x.dataset.final !== 'true'))
       if (work.length && !work.some(w => split(w.dataset.criteria).includes(c.id)))
         errors.push(`${c.id} 缺少开发清单关联`);
+    if (Number(record.dataset.handoffFormat) >= 2 && work.length > 1) {
+      const assigned = new Set(work.flatMap(w => split(w.dataset.questions)));
+      const unassigned = items.filter(x => x.dataset.kind === 'question' && !assigned.has(x.id)).map(x => x.id);
+      if (unassigned.length) {
+        errors.push(`待定问题未关联开发项：${unassigned.join('、')}。请在对应工作包上加 data-questions="${unassigned.join(' ')}"。`);
+      }
+    }
+    const premises = items.filter(x => x.dataset.kind === 'decision' && x.dataset.origin === 'premise');
+    if (premises.length && work.length > 0 && !errors.length) {
+      const retired = new Set(items.flatMap(x => split(x.dataset.replaces)));
+      const linked = new Set();
+      for (const w of work) {
+        const s = scopeFor(w, { index, criteria, work });
+        for (const d of s.decisions) linked.add(d.id);
+        for (const c of s.constraints) for (const id of split(c.dataset.sources)) linked.add(id);
+      }
+      const unlinked = premises.map(x => x.id).filter(id => !linked.has(id) && !retired.has(id));
+      if (unlinked.length) {
+        errors.push(`开场前已定前提未关联开发项或约束：${unlinked.join('、')}。请在对应需求、约束、验收上加 data-sources，或在工作包上加 data-decisions。`);
+      }
+    }
     return { errors: [...new Set(errors)], index, revision, requirements, criteria, work };
   }
   // Read collapsed content too; omit generated controls/summaries. No innerText or hidden JSON source.
@@ -734,11 +771,12 @@ li {
     const allCriteria = [...new Map([...criteria, ...finals].map(x => [x.id, x])).values()];
     for (const c of allCriteria) for (const id of split(c.dataset.requirements)) reqIds.add(id);
     const requirementNodes = [...reqIds].map(id => info.index.get(id));
-    const constraintIds = new Set([
+    const explicitConstraintIds = new Set([
       ...collect('constraints'),
       ...allCriteria.flatMap(x => split(x.dataset.constraints)),
       ...requirementNodes.flatMap(x => split(x.dataset.constraints))
     ]);
+    const constraintIds = new Set(explicitConstraintIds);
     for (const x of nodes())
       if (x.dataset.kind === 'constraint' && x.dataset.global === 'true') constraintIds.add(x.id);
     const decisionIds = new Set();
@@ -751,14 +789,32 @@ li {
       for (const nextId of split(entry.dataset.supersededBy)) includeDecision(set, nextId);
     };
     for (const id of collect('decisions')) includeDecision(decisionIds, id);
+    const structuredHandoff = Number(record.dataset.handoffFormat) >= 2;
     const constraints = [...constraintIds].map(id => info.index.get(id));
-    for (const item of [...requirementNodes, ...constraints, ...allCriteria])
+    const sourceConstraints = structuredHandoff
+      ? [...explicitConstraintIds].map(id => info.index.get(id))
+      : constraints;
+    for (const item of [...requirementNodes, ...sourceConstraints, ...allCriteria])
       for (const id of split(item.dataset.sources)) includeDecision(decisionIds, id);
+    const questionIds = new Set(collect('questions'));
+    const allAssignedQuestions = new Set(allWork.flatMap(w => split(w.dataset.questions)));
+    const unassignedQuestions = nodes()
+      .filter(x => x.dataset.kind === 'question' && !allAssignedQuestions.has(x.id))
+      .map(x => x.id);
+    if (unassignedQuestions.length) {
+      const firstRoot = allWork.find(w => !split(w.dataset.depends).length);
+      const fallbackOwner = structuredHandoff ? (allWork.length === 1 ? allWork[0] : null) : firstRoot;
+      if (fallbackOwner && scopes.includes(fallbackOwner)) {
+        for (const id of unassignedQuestions) questionIds.add(id);
+      }
+    }
+    const questionNodes = [...questionIds].map(id => info.index.get(id)).filter(Boolean);
     return {
       requirements: requirementNodes,
       criteria: allCriteria,
       constraints,
       setup: [...new Set(allCriteria.flatMap(x => split(x.dataset.setup)))].map(id => info.index.get(id)),
+      questions: questionNodes,
       decisions: [...decisionIds].map(id => info.index.get(id)),
       dependencies: collect('depends').map(id => info.index.get(id))
     };
@@ -778,8 +834,13 @@ li {
       ...(scope.setup.length ? [['验收准备', scope.setup]] : []),
       ['验收原文（含关联最终业务验收）', scope.criteria],
       ['适用约束', scope.constraints],
+      ...(scope.questions.length ? [['待定问题', scope.questions]] : []),
       ...(scope.decisions.length ? [['已确认决定', scope.decisions]] : [])
     ];
+    const itemHeader = x => {
+      if (x.dataset.kind !== 'criterion') return '[' + x.id + ']';
+      return '[' + x.id + ' · ' + (x.dataset.checker === 'human' ? '人验' : 'AI 验') + ']';
+    };
     const body = sections
       .map(
         ([title, items]) =>
@@ -787,7 +848,7 @@ li {
           title +
           '\n' +
           (items.length
-            ? items.map(x => '[' + x.id + ']\n' + sourceText(x)).join('\n\n')
+            ? items.map(x => itemHeader(x) + '\n' + sourceText(x)).join('\n\n')
             : '无已登记适用项')
       )
       .join('\n\n');

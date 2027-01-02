@@ -21,6 +21,7 @@ export function gapCheckContext(tree) {
     session_id: tree.session_id,
     revision: tree.revision,
     topic: tree.topic,
+    ...(tree.premises?.length ? { premises: tree.premises } : {}),
     questions: tree.nodes.map(n => ({
       id: n.id,
       question: n.question,
@@ -55,6 +56,7 @@ export function interviewContext(tree) {
       digest: fingerprint(tree)
     },
     topic: tree.topic,
+    ...(tree.premises?.length ? { premises: tree.premises } : {}),
     current_round: tree.current_round,
     decision_index: tree.nodes.map(n => ({
       id: n.id,

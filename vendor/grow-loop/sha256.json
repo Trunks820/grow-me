@@ -1,11 +1,11 @@
 {
-  "src/acp.mjs": "ddf79dd99bb8e0a50da5bdcaeee8f989b13546c27819132a279957d94f822b92",
+  "src/acp.mjs": "87c0bddcfc68614fde3531ce8b55d62b445a66c3eef2621ec1967ba23ee58b8b",
   "src/registry.mjs": "cc32992a74e4156cc0d5293420ae3e7366cce51ce6fb07466987940f8c658ee2",
   "src/catalog.mjs": "b347faa583be7e0ed97cc05d5824761f2812c05cc78e728bb04570df7dbcacae",
   "src/cli.mjs": "a63188492f843adc0e20066825e2ffcb3168f6ffaf5f283229ba0b512e1df71e",
   "src/discovery.mjs": "551bba044582c50372a11e4103cd6e1ec5e27df08e535e90ce87ad8176f9c9b8",
   "src/text-drivers.mjs": "241aecce7ab039081309be6332a858d17a18ad45abf9fd0c8b77d327bd2ac5cd",
-  "src/run-agent.mjs": "e7c536820da1ab249ad6d4748b016cb8378916f2cb7ca0b658178264fd61be9e",
+  "src/run-agent.mjs": "3b0c03c7502b600e61e55a7adab4a79eaf39c6e30875a237d685d7b3b6daee24",
   "src/agents.mjs": "b0b7b002b105bbe9681901b7ce620d051f0840fbfa579f0f3b7d6843545989fe",
   "src/host.mjs": "0fdf7c988be9736b3c7743f4bedf0b1b9889b23950bc94450927e7d243b89986",
   "src/io.mjs": "badd4f4a2d44b80a52367bd03484c3f1428c3b43e9332dfcc9f17ea100fdfc98",

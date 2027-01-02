@@ -26,6 +26,15 @@ function createPlanReader({
     for (const q of pending.get(t)) affected.get(q)?.push(t);
     for (const c of targets(t, 'criteria')) testers.get(c)?.push(t);
   }
+  if (work.length === 1) {
+    const only = work[0];
+    const assigned = new Set(pending.get(only));
+    for (const q of questions) {
+      if (assigned.has(q)) continue;
+      pending.get(only).push(q);
+      affected.get(q)?.push(only);
+    }
+  }
   for (const c of criteria) {
     if (c.dataset.final !== 'true') continue;
     testers.set(c, finalOwners(c, work, index));

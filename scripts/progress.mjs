@@ -231,7 +231,7 @@ export class InterviewProgress {
         at: Date.now(),
         cause
       };
-    if (submission || cause === 'reopen' || cause === 'gap_check') this.userEvent(cause);
+    if (submission || cause === 'reopen' || cause === 'gap_check' || cause === 'premises') this.userEvent(cause);
     this.status();
   }
 }

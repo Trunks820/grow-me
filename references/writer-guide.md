@@ -54,8 +54,8 @@ Use `data-field="status"` with a canonical `data-status` and a Chinese label.
   </div>
   <p class="work-meta"><strong>做完能看到</strong> 报名人打开站内消息就能找到回执。</p>
   <div data-field="goal">
-    <ul><li>报名成功后发送一条站内回执。</li><li>重复提交时复用已有回执。</li></ul>
-    <details><summary>技术细节</summary><p>复用消息中心，按报名记录去重。发送失败只重试通知，不重复报名。</p></details>
+    <ul><li>报名成功后发送一条站内回执。</li><li>重复提交复用已有回执，发送失败只重试通知、不重复报名。</li></ul>
+    <details data-field="reference"><summary>技术参考</summary><p>优先考虑复用消息中心，按报名记录做通知去重。</p></details>
   </div>
   <p data-field="check">联调前核实测试环境是否已启用回执模板。</p>
   <p class="work-meta"><strong>先做完</strong> <a href="#W1">第 1 包 · 保存报名结果</a></p>
@@ -71,20 +71,22 @@ Use `data-field="status"` with a canonical `data-status` and a Chinese label.
 </article>
 ```
 
-标题用短动宾句，不把几个子任务串成标题。“做完能看到”只写一句具体结果。每项改动写成一个短 `li`。接口名、调用关系、兼容性和失败处理放在 `goal` 内的 `details`，交接会保留。需核实的事实单独写一个或多个 `<p data-field="check">`，不加 `data-questions`。没有就省略。每项指出谁在什么阶段核实什么，不把建议写成用户授权。
+标题用短动宾句，不把几个子任务串成标题。“做完能看到”只写一句具体结果。每项改动写成一个短 `li`。硬业务红线、已确认接口契约或锁序必须写进业务目标、约束或验收，不要藏进折叠区；仅供实现的参考线索放在 `goal` 内的 `<details data-field="reference"><summary>技术参考</summary>...</details>`，导出时会标为「技术参考，可按实际代码调整」，未标 `data-field="reference"` 的旧折叠区保持原标题。需核实的事实单独写一个或多个 `<p data-field="check">`，不加 `data-questions`。没有就省略。每项指出谁在什么阶段核实什么，不把建议写成用户授权。
 
-In 开发清单, add one `data-field="effects"` block inside each work item or phase. List the irreversible actions that executing that item will perform, one per `<li>`. Use `<li>无</li>` when the item has none. The attribute can go directly on the `<ul>`. The manifest exports only the list items, in order, with normalized whitespace. A standalone `无` is omitted. An older plan without the block still exports an empty list.
+涉及多个独立 Git 仓库时，建议按仓库拆分清单，不要把跨仓工作包硬串在同一张单仓执行清单里；跨仓前置与联调顺序写在对应开发项的 `data-field="check"`。
 
-- Include writes to production or other real databases (including running migrations), deployments or enabling production flags, outbound messages, notifications or emails, paid API calls (including batch calls), and deleting or overwriting user data.
-- Exclude local commits, work against test databases, and code-only changes. For a migration script that will be written but left unrun, mention the irreversible production step in the handoff notes.
+In 开发清单, add one `data-field="effects"` block inside each work item or phase. List the irreversible or shared-environment actions that executing that item will perform, one per `<li>`. Use `<li>无</li>` when the item has none. The attribute can go directly on the `<ul>`. The manifest exports only the list items, in order, with normalized whitespace. A standalone `无` is omitted. An older plan without the block still exports an empty list.
+
+- Include writes to production or shared/real databases (including running migrations or batch data imports on a shared test database), deployments or enabling flags, outbound messages, notifications or emails (including real IM/seat alerts), paid API calls (including batch calls), and deleting or overwriting user data.
+- Exclude local commits, code-only changes, isolated ephemeral local databases, and writing migration scripts without executing them. For a migration script that will be written but left unrun, mention the later execution step in the handoff notes (`data-field="check"`).
 
 Keep business operations and outcomes readable. Fold commands, schema details and run logs into adjacent native `<details>` sections. All canonical text must remain in semantic HTML and readable offline without scripts; the bundled shell handles tabs, anchors and read-only task packages.
 
-Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work item that needs those answers. Use the generated pending-entry IDs for deferred interview questions. Unlinked pending items go to the first work item without dependencies.
+Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work item that needs those answers. Use the generated pending-entry IDs for deferred interview questions. In a v2 multi-package plan, every pending question must be explicitly linked to the package(s) it affects (unlinked questions fail final validation); only a v2 single-package plan auto-assigns unlinked pending items with a warning (legacy v1 plans without `data-handoff-format="2"` retain the first-root fallback).
 
 ### 决定变更与覆盖
 
-用预览里已确认回答的 ID。需求、约束或验收行用 `data-sources="decided-channel"`，关联的开发包自动继承。仅影响单包的回答可在工作项上用 `data-decisions`。未关联的回答只留在访谈，终稿会提醒。核对每条提醒，补齐影响业务的关联，解释和举例无需编造验收项。
+用预览里已确认回答的 ID。需求、约束或验收行用 `data-sources="decided-channel"`，关联的开发包自动继承。仅影响单包的回答可在工作项上用 `data-decisions`。若冻结树包含开场前已定前提（`premises`），组装器会自动在设计方案开头生成 `premise-<id>` 卡片（`data-kind="decision" data-origin="premise"`）；定稿要求每条 `premise-<id>` 至少关联到一个工作包、约束、需求、验收或被 `data-replaces` 显式替换，漏挂会直接拦住定稿（写作时不要手写 `data-premises-record` 卡片）。同时**执行性红线必须完整写进对应约束正文、开发项业务目标或验收标准**，不要只挂一个空泛约束编号敷衍交接；纯背景、解释和举例也不要塞进 `premises`。在新版定稿（v2）中，仅靠 `data-global="true"` 自动继承到其他包的全局约束只带入约束正文，不再把无关访谈原话倒灌到未显式引用它的包（旧版 v1 页面保持原有继承兼容）；因此全局约束正文必须写清关键口径，需要原话的包请在需求、验收或工作项上显式引用该约束或决定。未关联的访谈回答只留在访谈，终稿会提醒。核对每条提醒，补齐影响业务的关联，解释和举例无需编造验收项。
 
 跨轮改选且原答仍在访谈中时，在需求或约束上用 `data-replaces` 指出旧答，`data-sources` 指向最新确认。正文写全仍有效的部分，例如 `<p id="R2" data-kind="requirement" data-replaces="decided-card" data-sources="decided-button">保留人工入口和原权限，入口改用轻按钮。</p>`。旧答整体退出执行清单，把其中仍有效的条件写进所有相关现行规则，检查受影响的任务和验收。普通补充保留两条来源。无法判断就只澄清冲突部分。不可修改访谈原文。
 
@@ -105,7 +107,7 @@ Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work i
 }
 ```
 
-只写做反了就违背用户目标的决定，通常 1–3 条，最多 5 条。结论建议 20 字内，理由 40 字内。服务对新归纳限制为每条结论 32 字、理由 60 字、合计 200 字。超长就重新归纳，不能机械截断。把视觉细节、接口、参数等保留在对应方案和验收标准里。`id` 为稳定短编号，重新归纳时同一事项保留原编号。`sources` 填仍有效的已定题目 ID，不能填章节号、未决原话或 `decided-…`。如已有追问定案，须包含对应的新题。不得把猜测、待定内容或已拒绝的分支写进结论。发布成功后重新读取修订号。
+只写做反了就违背用户目标的决定，通常 1–3 条，最多 5 条。结论建议 20 字内，理由 40 字内。服务对新归纳限制为每条结论 32 字、理由 60 字、合计 200 字。超长就重新归纳，不能机械截断。把视觉细节、接口、参数等保留在对应方案和验收标准里。`id` 为稳定短编号，重新归纳时同一事项保留原编号。`sources` 填仍有效的已定题目 ID 或已登记的开场前提（`premises`）ID，不能填章节号、未决原话或 `decided-…` / `premise-…`。如已有追问定案，须包含对应的新题。不得把猜测、待定内容或已拒绝的分支写进结论。发布成功后重新读取修订号。
 
 网页允许逐条编辑、移除、撤销和直接补充，修改在确认前只是本地草稿。移除只表示不放在核心想法里，原题原话仍有效。保存后先读冻结树 `core_ideas`。只有 `confirmed` 为 `true` 时，才按 `items` 的原文写各章，不得沿用 `proposed` 中已被修改或移除的说法。未经确认的归纳只作提示，不能进入开发要求、验收依据或正式交接约束。
 
@@ -120,11 +122,11 @@ Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work i
 例如“冻结预约期间不许改时间”。冻结后换到日历页改期，先核对原时间没变。随后由管理员解冻，看到可编辑后再改期，核对新时间已生效。若无解冻依据，停在禁止改期的结果，不虚构解冻入口。联验涉及多条关键约束时，在「怎么做」中用已有锚点就近标出生效位置，例如 `<li>冻结预约，确认<a href="#C1">暂时不能改期</a>。</li>`。用业务文字解释限制，别只列编号。
 
 - **一行一个结果。** 同一条业务链允许多步和换角色，用有序列表。分支结果另起一行。验收依赖哪些包就写 `data-needs="W1 W2"`。跨包保留一条 `data-final="true"` 的完整路径，交给能实际联验的下游包，阶段验收只看当时可见的结果。
-- **准备只写一次。** 复用时在设计区写 `<div id="P1" data-kind="setup">准备一个未报名的测试会员账号。</div>`，验收行用 `data-setup="P1"`，在操作格用有意义的锚点链接到准备说明。可用空格关联多项，包括公共取证说明。阅读页和导出会带上原文。禁止写“紧接上一步”或放真实凭据。
+- **准备只写一次，但影响结果的前提留在对应验收。** 复用时在设计区写 `<div id="P1" data-kind="setup">准备一个未报名的测试会员账号。</div>`，验收行用 `data-setup="P1"`，在操作格用有意义的锚点链接到准备说明。**不同工作包或不同场景的准备条件应按包/按场景拆成多条短 `setup`**，各验收行只引用与自身直接相关的准备项，避免把全项目所有场景揉成一条超大公共前提导致每个工作包反复贴入无关背景；导出时会按 `前提 / 操作 / 预期 / 证据` 分栏保留，不丢失验收变更追踪。禁止写“紧接上一步”或放真实凭据。
 - **「怎么做」写成步骤。** 从哪里开始（怎么启动、打开哪个地址、用什么账号或数据），然后点哪里、运行什么，按顺序写。启动和测试的命令照抄项目说明书：仓库根目录的 `VERIFY.md`，没有就看 `AGENTS.md` 或 `README` 里的启动和测试命令。保存前没记下这些命令的，保存后可以直接读这几个说明文件，但不读代码。都找不到时，在该行「怎么做」写「待调查：执行者先从项目脚本和配置确认启动和测试方式，再按以下步骤验证」，接着写可确定的操作。不要编造命令，也不要把缺运行说明列入「还没定的」或 `open_questions`。保留验收标准、证据类型和原定 checker。执行时仍无法验证的，记录阻塞原因和缺失的证据，保持未验证。命令和长路径收进这一格的 `<details><summary>命令</summary><pre>…</pre></details>`。
 - **「应该看到」写看得见的结果。** 具体的文字、数字、状态，或文件里的哪几行。不写感觉词：顺利、流畅、顺畅、清楚、准确、完整、正常、合理、友好、及时。引号里的原文（比如按钮名「完整方案」）和用户选过的选项、写过的原话不算，不用为了消掉提醒改用户的说法。定稿检查遇到感觉词会提醒，不拦。
 - **写明拿什么当证据。** 在「应该看到」那一格末尾加 `<span data-field="evidence" data-evidence="类型">证据：……</span>`。类型是 `output`（命令输出）、`screenshot`（截图）、`log`（日志片段）或 `file`（文件，或文件里的几行）。交接定稿时缺了会被拦下；只拿来看的旧方案不受影响，旧方案要重新定稿时补上。
-- **标出只能人验的。** 要看主观效果、要用真账号或真钱、要人在场的，在这一行的 `<tr>` 上加 `data-checker="human"`，标题后面写「人验」。其余的由执行者交证据、审查员核对，人最后确认对照表。
+- **按实际取证能力标出人验与 AI 验。** 切分依据不是固定关键词（截图有时可自动取，接口有时也需真人操作），而是执行者与审查员的实际授权、环境和证据可得性：要看主观效果、要用真账号/真钱、需真人在企微/工作台等真实客户端操作或观察的，拆到独立验收行并加 `data-checker="human"`，标题后面写「人验」；可由命令行、接口或测试环境独立取证的留给 `ai`（由执行者交证据、审查员核对，人最后确认对照表），不要把 AI 拿不到证据的步骤混在 `ai` 行里。**凡是前提或步骤依赖尚未定下来的真机名单、现场挑选的样本或运行前仍须用户临时指定的输入，一律拆到独立的人工验收行（`data-checker="human"`）；AI 自动验收只允许使用隔离测试数据或方案中已明确的固定样本，严禁一边把“待用户选定名单/样本”写进 `data-field="check"`，一边又在 `ai` 验收里要求拿该真机名单跑通。**
 - **结论一栏只留给人。** 写「还没验」（`unverified`），实际跑过、人确认了才改。
 
 好坏对照（取自一份真实方案）：
@@ -154,7 +156,7 @@ Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work i
 </tr>
 ```
 
-交接的 `acceptance_criteria` 含准备说明和整行文字，`acceptance_details` 记录编号、证据类型、验收人及可选的 `final: true`。验收步骤本身不授予写入、部署或付费权限。
+新版（v2）表格验收在交接的 `acceptance_criteria` 中按 `前提 / 操作 / 预期 / 证据` 分栏保留多行结构并省略结论栏（旧版 v1 页面与非四格验收保留整行格式），`acceptance_details` 记录编号、证据类型、验收人及可选的 `final: true`。验收步骤本身不授予写入、部署或付费权限。
 
 ## Assemble and publish progressively
 

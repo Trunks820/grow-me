@@ -497,7 +497,7 @@ test('rephrases accepts choice questions with written text, drops text-only inte
     'plan.json': {
       source,
       view: 'plan',
-      html: '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1" data-decisions="decided-entry decided-protocol_r3"><span data-field="status">planned</span>实现主界面和工人驱动</article><article id="W2" data-kind="work" data-depends="W1" data-requirements="R1" data-criteria="AC1" data-decisions="decided-shortcut_r3"><span data-field="status">planned</span>确认顶栏按钮收口</article>'
+      html: '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1" data-questions="deferred-deferred_choice" data-decisions="decided-entry decided-protocol_r3"><span data-field="status">planned</span>实现主界面和工人驱动</article><article id="W2" data-kind="work" data-depends="W1" data-requirements="R1" data-criteria="AC1" data-decisions="decided-shortcut_r3"><span data-field="status">planned</span>确认顶栏按钮收口</article>'
     },
     'acceptance.json': { source, view: 'acceptance', html: '<article id="AC1" data-kind="criterion" data-requirements="R1"><span data-field="status">unverified</span>主界面无快捷按钮且复用 CLI<span data-field="evidence" data-evidence="screenshot">证据：主界面截图</span></article>' }
   };
@@ -578,7 +578,7 @@ test('rephrases accepts choice questions with written text, drops text-only inte
       {
         source,
         view: 'plan',
-        html: '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1" data-decisions="decided-protocol_r3"><span data-field="status">planned</span>实现主界面和工人驱动</article><article id="W2" data-kind="work" data-depends="W1" data-requirements="R1" data-criteria="AC1" data-decisions="decided-shortcut_r3"><span data-field="status">planned</span>确认顶栏按钮收口</article>'
+        html: '<article id="W1" data-kind="work" data-requirements="R1" data-criteria="AC1" data-questions="deferred-deferred_choice" data-decisions="decided-protocol_r3"><span data-field="status">planned</span>实现主界面和工人驱动</article><article id="W2" data-kind="work" data-depends="W1" data-requirements="R1" data-criteria="AC1" data-decisions="decided-shortcut_r3"><span data-field="status">planned</span>确认顶栏按钮收口</article>'
       },
       null,
       2
@@ -1554,4 +1554,86 @@ test('registered ACP review is checked, isolated and bound to a human choice',as
   assert.equal(done.status,'waiting_for_save');
   assert.equal(done.gap_check,'clear');
   assert.equal(readFileSync(trace,'utf8'),'one');
+});
+
+test('pre-interview settled premises validate, update via POST /premises, project to context, and back core ideas', async t => {
+  const base = tree([node('channel', { answer: { option_ids: ['a'], text: '' }, status: 'answered' })]);
+  base.premises = [
+    { id: 'readonly_db', title: '严禁改写真机数据库', detail: '只读副本核对，不写原库' },
+    { id: 'scope_only', title: '本轮不改左栏大界面' }
+  ];
+  // Validation rejects v1 premises, node-ID collisions, bad IDs, blank titles, or >12 items.
+  assert.throws(() => validateTree({ ...structuredClone(base), schema_version: 1, nodes: base.nodes.map(({ rationale, ...rest }) => rest) }), /unknown tree field/);
+  assert.throws(() => validateTree({ ...structuredClone(base), premises: [{ id: 'channel', title: '重名' }] }), /开场前提/);
+  assert.throws(() => validateTree({ ...structuredClone(base), premises: [{ id: '1bad', title: '非法编号' }] }), /开场前提/);
+  assert.throws(() => validateTree({ ...structuredClone(base), premises: [{ id: 'ok', title: '   ' }] }), /开场前提/);
+  assert.throws(() => validateTree({ ...structuredClone(base), premises: Array.from({ length: 13 }, (_, i) => ({ id: 'p' + i, title: '条' + i })) }), /最多十二条/);
+
+  const s = await service(t, base);
+  const ctx0 = await (await fetch(s.url + '/context')).json();
+  assert.deepEqual(ctx0.premises, base.premises);
+
+  // Offer core ideas citing a premise ID (without needing any question source).
+  assert.equal((await s.post('/document/control', { action: 'offer', expected_revision: 0 })).status, 200);
+  const opt = await fetch(s.url + '/document/control', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: new URL(s.url).origin },
+    body: JSON.stringify({ expected_session_id: base.session_id, action: 'request_ideas', expected_revision: 0 })
+  });
+  assert.equal(opt.status, 200);
+  assert.equal(
+    (await s.post('/document/control', {
+      action: 'offer',
+      expected_revision: 0,
+      ideas: [{ id: 'I1', title: '只读不改真机库', reason: '保护本地真实记录', sources: ['readonly_db'] }]
+    })).status,
+    200
+  );
+  assert.equal((await s.state()).revision, 1);
+
+  // No-op POST /premises (even with reordered object keys) leaves revision and core_ideas offer untouched.
+  const noop = await s.post('/premises', {
+    expected_revision: 1,
+    premises: base.premises.map(p => (p.detail ? { detail: p.detail, title: p.title, id: p.id } : { title: p.title, id: p.id }))
+  });
+  assert.equal(noop.status, 200);
+  assert.equal((await s.state()).revision, 1);
+  assert.ok((await s.state()).core_ideas);
+  // Illegal extra fields are still rejected even when known fields match current premises.
+  const badNoop = await s.post('/premises', {
+    expected_revision: 1,
+    premises: base.premises.map((p, i) => (i === 0 ? { ...p, bogus: true } : p))
+  });
+  assert.equal(badNoop.status, 400);
+
+  // Updating premises via POST /premises increments revision, drops blank detail, and withdraws stale core_ideas offer.
+  const upd = await s.post('/premises', {
+    expected_revision: 1,
+    premises: [
+      { id: 'readonly_db', title: '绝对不改真机库', detail: '只读临时副本' },
+      { id: 'user-premise-1', title: '仅改判读逻辑', detail: '   ' }
+    ]
+  });
+  assert.equal(upd.status, 200);
+  const after = await s.state();
+  assert.equal(after.revision, 2);
+  assert.equal(after.core_ideas, undefined);
+  assert.deepEqual(after.premises, [
+    { id: 'readonly_db', title: '绝对不改真机库', detail: '只读临时副本' },
+    { id: 'user-premise-1', title: '仅改判读逻辑' }
+  ]);
+  const ctx1 = await (await fetch(s.url + '/context')).json();
+  assert.deepEqual(ctx1.premises, after.premises);
+
+  // Rejects colliding new question ID in publishRound.
+  const collide = await s.post('/round', {
+    round: 2,
+    expected_revision: 2,
+    nodes: [node('readonly_db', { round: 2, depends_on: ['channel'] })]
+  });
+  assert.equal(collide.status, 400);
+
+  // Removing all premises cleans up the root property.
+  assert.equal((await s.post('/premises', { expected_revision: 2, premises: [] })).status, 200);
+  assert.equal((await s.state()).premises, undefined);
 });

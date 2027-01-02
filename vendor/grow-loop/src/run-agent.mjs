@@ -88,7 +88,7 @@ function classify(tool, text, timedOut) {
     return error(label + ' 额度不足或请求被限流，未重试。', 'cli_quota');
   if (/\b40[13]\b|missing.credential|invalid.credential|not authenticated|not logged in|unauthenticat|authentication (required|failed)|unauthorized|invalid.api.key|DEEPSEEK_API_KEY|sign in|please log in/i.test(text))
     return error(label + ' 需要认证。' + (textDrivers.get(tool)?.note || '请先在原工具登录。'), 'cli_auth', true);
-  if (/permission.denied|access.denied/i.test(text))
+  if (/permission[-_ ]?denied|access (?:is )?denied|\b(?:EACCES|EPERM)\b|os error 5\b|拒绝访问|访问被拒绝/i.test(text))
     return error(label + ' 权限不足，已停止。', 'cli_permission', true);
   return error(label + ' 未返回完整结果，请检查版本、登录与服务状态。');
 }
@@ -277,8 +277,9 @@ export async function runAgent(options) {
       });
       return { ...result, transport: 'acp' };
     } catch (e) {
-      if (sent || !args || resumeSessionId || options.effort ||
-          !['ACP_START','ACP_VERSION','ACP_UNSUPPORTED','ACP_PROTOCOL','ACP_EXIT'].includes(e.code)) {
+      const canFallback = ['ACP_START','ACP_VERSION','ACP_UNSUPPORTED','ACP_PROTOCOL','ACP_EXIT'].includes(e.code)
+        || (e.code === 'ACP_CONFIG' && e.fallbackEligible === true);
+      if (sent || !args || resumeSessionId || options.effort || options.transport === 'acp' || !canFallback) {
         throw agentFailure(tool, e);
       }
     }
